@@ -1,0 +1,6 @@
+The Cburnett chess pieces are by Colin M. L. Burnett (Cburnett) and contributors.
+Source: https://github.com/lichess-org/lila/tree/master/public/piece/cburnett
+Original set: https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard_transparent
+License: Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+The Lichess SVG files are distributed here unchanged. Chesstle applies display-only CSS colour filters for the collection and the practice list.
