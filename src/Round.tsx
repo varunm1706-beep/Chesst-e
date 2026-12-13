@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Chess } from 'chess.js'
 import { motion, useReducedMotion } from 'motion/react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Crosshair, Pause, Play, RotateCcw, Search } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Crosshair, Pencil, Pause, Play, RotateCcw, Search } from 'lucide-react'
 import { Board } from './Board'
 import { evaluationLabel, formatEval, formatGuess, makeFrames, timeControl, turnName } from './chess'
 import { CLASSIFICATIONS, MODE, SCORING, type Guess, type Question, type Result } from './contracts'
@@ -132,6 +132,7 @@ function AnswerFields({ question, guess, setGuess }: {
 export function Round({ question, result, pending, nextText, onSubmit, onNext, onReload, error }: Props) {
   const [guess, setGuess] = useState<Guess | null>(question.mode === 'evaluation' ? 0 : question.mode === 'elo' ? 1500 : null)
   const [view, setView] = useState<'default' | 'solution' | 'alternative'>('default')
+  const [drawing, setDrawing] = useState(false)
   const [sequence, setSequence] = useState(0)
   const reduced = useReducedMotion()
   const resultTitle = useRef<HTMLHeadingElement>(null)
@@ -143,7 +144,14 @@ export function Round({ question, result, pending, nextText, onSubmit, onNext, o
   const moves = view === 'alternative' ? result?.alternative ?? EMPTY
     : view === 'solution' || showForced ? result?.line ?? EMPTY : primary
   const missing = question.mode === 'opening' && !result ? question.missing : EMPTY
-  const hunterPreview = question.mode === 'hunter' && typeof guess === 'string' && view === 'default' ? guess : ''
+  const hunterPreview = useMemo(() => {
+    if (question.mode !== 'hunter' || view !== 'default') return ''
+    if (result) {
+      const move = new Chess(question.fen).move(String(result.guess))
+      return move.from + move.to + (move.promotion ?? '')
+    }
+    return typeof guess === 'string' ? guess : ''
+  }, [question, result, guess, view])
   const frames = useMemo(() => makeFrames(question.fen, hunterPreview ? [hunterPreview] : moves, missing), [question.fen, hunterPreview, moves, missing])
   const replay = useReplay(hunterPreview ? 1 : frames.length, judgedMove !== null)
   const startReplay = replay.replay
@@ -153,6 +161,19 @@ export function Round({ question, result, pending, nextText, onSubmit, onNext, o
 
   useEffect(() => { if (result) resultTitle.current?.focus({ preventScroll: true }) }, [result])
   const frame = frames[Math.min(hunterPreview ? 1 : replay.ply, frames.length - 1)]
+  function moveRating() {
+    if (!result || !frame.last.length) return
+    switch (question.mode) {
+      case 'elo': return result.ratings?.[replay.ply - 1]
+      case 'opening': return 'Book'
+      case 'mate': return 'Best'
+      case 'evaluation': return 'Best'
+      case 'judge': return view === 'alternative' ? (replay.ply === 1 ? 'Best' : undefined) : String(result.answer)
+      case 'hunter': return hunterPreview ? result.playedClass ?? (result.correct ? question.target : undefined)
+        : replay.ply === 1 ? question.target : undefined
+    }
+  }
+  const rating = moveRating()
   const turnCaption = question.mode === 'opening' ? 'Starting squares'
     : question.mode === 'elo' ? `${question.winner} won · ${timeControl(question.timeControl)}`
     : question.mode === 'mate' ? `${positionTurn} to move · ${question.matingSide} can force mate`
@@ -173,11 +194,17 @@ export function Round({ question, result, pending, nextText, onSubmit, onNext, o
       <p className="muted round-help">{mode.help}</p>
     </div>
     <section className="round-board" aria-label="Position and replay">
-      <div className="board-heading"><span>{turnCaption}</span>{question.mode === 'opening' && !result && <span>{question.missing.length} missing</span>}</div>
+      <div className="board-heading"><span>{turnCaption}</span>{question.mode === 'opening' && !result && <span>{question.missing.length} missing</span>}
+        {rating && <strong className="rating-caption">{rating}</strong>}
+        <button type="button" className="text-button draw-toggle" aria-label="Draw on board" aria-pressed={drawing}
+          title="Draw arrows or mark squares. Right-drag also works." onClick={() => setDrawing(!drawing)}>
+          <Pencil size={15}/>{drawing ? 'Done' : 'Draw'}
+        </button>
+      </div>
       <div className="board-row">
         {question.mode === 'evaluation' && <EvaluationBar value={result ? Number(result.answer) : Number(guess)}
           adjust={result || pending ? undefined : setGuess} />}
-        <Board frame={frame} fen={question.fen} preview={hunterPreview}
+        <Board drawing={drawing} rating={rating} frame={frame} fen={question.fen} preview={hunterPreview}
           onMove={question.mode === 'hunter' && !result && !pending && !hunterPreview ? setGuess : undefined} />
       </div>
       {moves.length > 0 && <ReplayControls replay={replay} san={frame.san} compact={moves.length < 2} />}
@@ -199,10 +226,11 @@ export function Round({ question, result, pending, nextText, onSubmit, onNext, o
         </dl>}
         {(question.mode === 'judge' || question.mode === 'hunter') && result.before && result.after &&
           <p className="eval-change">{question.mode === 'hunter' && !result.correct ? 'Solution eval' : 'Position'} {formatEval(result.before)} <ArrowRight size={15} aria-hidden="true" /> {formatEval(result.after)}
-            {result.playedClass && <span> · {result.playedClass}</span>}</p>}
+            {question.mode === 'hunter' && result.playedClass && <span> · {result.guess} ({result.playedClass})</span>}</p>}
         <p className="explanation">{result.outcome || result.explanation}</p>
         {result.aliases && result.aliases.length > 0 && <p className="muted aliases">Also called {result.aliases.join(' or ')}.</p>}
         <div className="solution-links">
+          {question.mode === 'hunter' && view !== 'default' && <button type="button" className="text-button" onClick={() => setView('default')}><RotateCcw size={14} /> Your move</button>}
           {question.mode === 'judge' && <button type="button" className="text-button" onClick={() => showResult('default')}><RotateCcw size={14} /> Replay move</button>}
           {result.alternative && result.alternative.length > 0 && <button type="button" className="text-button" onClick={() => showResult('alternative')}><Play size={14} /> Best alternative</button>}
           {question.mode !== 'judge' && result.line && result.line.length > 0 && <button type="button" className="text-button" onClick={() => showResult('solution')}><Play size={14} /> {question.mode === 'evaluation' ? 'Show best move' : 'Replay solution'}</button>}

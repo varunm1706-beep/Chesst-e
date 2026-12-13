@@ -1,13 +1,21 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useNotes } from './notes'
 import { Chess, type Square } from 'chess.js'
 import { FILES, SQUARES, pieceImage, pieceName, uci, type Frame } from './chess'
 
-type Props = { frame: Frame; fen: string; onMove?: (move: string) => void; preview?: string }
+type Props = { frame: Frame; fen: string; onMove?: (move: string) => void; preview?: string; rating?: string; drawing: boolean }
 type Gesture = { from: Square; x0: number; y0: number; active: boolean }
 const col = (square: Square) => FILES.indexOf(square[0])
 const row = (square: Square) => 8 - Number(square[1])
 
-export function Board({ frame, fen, onMove, preview }: Props) {
+const symbols: Record<string, string> = {
+  Brilliant: '!!', Great: '!', Best: '★', Excellent: '✓', Good: '✓', Inaccuracy: '?!',
+  Mistake: '?', Blunder: '??', Miss: '×', Forced: '→', Book: 'B',
+}
+
+export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
+  const notes = useNotes(drawing, frame.last.join(''))
+  const destination = frame.last[1]
   const game = useMemo(() => new Chess(fen), [fen])
   const root = useRef<HTMLDivElement>(null)
   const gesture = useRef<Gesture | null>(null)
@@ -16,11 +24,11 @@ export function Board({ frame, fen, onMove, preview }: Props) {
   const [focus, setFocus] = useState<Square>(preview?.slice(0, 2) as Square || 'e2')
   const [selected, setSelected] = useState<Square | null>(null)
   const [promotion, setPromotion] = useState<{ from: Square; to: Square; options: string[] } | null>(null)
-  const legal = game.moves({ verbose: true })
+  const legal = useMemo(() => onMove ? game.moves({ verbose: true }) : [], [game, !!onMove])
   const canStart = (square: Square) => legal.some(move => move.from === square)
   const targets = new Set(legal.filter(move => move.from === selected).map(move => move.to))
   const bySquare = new Map(frame.pieces.map(piece => [piece.square, piece]))
-  const interactive = Boolean(onMove)
+  const interactive = Boolean(onMove) && !drawing
 
   function move(from: Square, to: Square) {
     const matching = legal.filter(move => move.from === from && move.to === to)
@@ -89,11 +97,14 @@ export function Board({ frame, fen, onMove, preview }: Props) {
 
   return (
     <div
-      className={`board ${interactive ? 'board--interactive' : ''}`}
+      className={`board ${interactive || drawing ? 'board--interactive' : ''}`}
       role="group" aria-label="Chessboard" ref={root}
-      onPointerMove={interactive ? pointerMove : undefined}
-      onPointerUp={interactive ? pointerUp : undefined}
-      onPointerCancel={interactive ? () => { gesture.current = null; setDrag(null); setSelected(null) } : undefined}
+      onContextMenu={event => event.preventDefault()}
+      onPointerDownCapture={promotion ? undefined : notes.down}
+      onPointerMove={event => { notes.move(event); if (interactive) pointerMove(event) }}
+      onPointerUp={event => { notes.up(event); if (interactive) pointerUp(event) }}
+      onPointerCancel={() => { notes.cancel(); gesture.current = null; setDrag(null); setSelected(null) }}
+      onLostPointerCapture={notes.cancel}
       onPointerLeave={interactive ? () => { if (!gesture.current?.active) gesture.current = null } : undefined}
     >
       {SQUARES.map(square => {
@@ -112,7 +123,7 @@ export function Board({ frame, fen, onMove, preview }: Props) {
           data-square={square} tabIndex={focus === square ? 0 : -1} className={className}
           onPointerDown={event => pointerDown(event, square)} onClick={() => select(square)}
           onKeyDown={event => key(event, square)}
-        >{notation}</button> : <div key={square} className={className} aria-label={label} role="img">{notation}</div>
+        >{notation}</button> : <div key={square} data-square={square} className={className} aria-label={label} role="img">{notation}</div>
       })}
       {frame.pieces.map(piece => {
         const floating = drag?.from === piece.square
@@ -121,6 +132,12 @@ export function Board({ frame, fen, onMove, preview }: Props) {
         return <img key={piece.id} className={`board-piece ${floating ? 'board-piece--drag' : ''}`} alt="" draggable={false}
           src={pieceImage(piece.color, piece.type)} style={{ left: `${x}%`, top: `${y}%` }} />
       })}
+      {notes.overlay}
+      {rating && destination && <span className="move-badge" data-rating={rating} role="img"
+        aria-label={rating} title={rating} style={{
+          left: `${Math.min(95.9, (col(destination) + .92) * 12.5)}%`,
+          top: `${Math.max(4.1, (row(destination) + .1) * 12.5)}%`,
+        }}>{symbols[rating]}</span>}
       {promotion && <div className="promotion" role="group" aria-label="Choose a promotion piece">
         {promotion.options.map(option =>
           <button type="button" key={option} aria-label={`Promote to ${pieceName(game.turn(), option)}`} onClick={() => {

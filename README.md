@@ -37,6 +37,14 @@ For UI development, run `npm.cmd run dev` alongside the Python service and use t
 
 The Daily Challenge changes at midnight UTC. Everyone with the same day and bank version gets the same six puzzles. Your anonymous player ID is stored in your browser, and progress is saved in `data/attempts.sqlite3`. Practice keeps scores and tracks questions already dealt in the current cycle on that browser. The daily total is capped at 600. The results screen copies a spoiler-free score and six-round summary to the clipboard.
 
+### Board notes and review
+
+Right-drag to draw arrows and right-click a square to highlight it. Hold Shift for green, Ctrl for red or Alt for blue. Repeat a mark to remove it, or left-click to clear the board. Use **Draw** for touch input, then **Done** to resume moving pieces.
+
+Move badges appear only after answering. Move Judge and correct Move Hunter answers use the recorded puzzle classification. Other Move Hunter guesses and Elo replays use offline Stockfish depth-10 analysis with Chesstle’s classification rules. Review labels are estimates and never change the puzzle score. Engine solutions show the best move, opening lines show book moves, and mate lines show optimal play.
+
+After replacing the question bank, run `python -m scripts.review PATH_TO_STOCKFISH` from the project root to rebuild `data/ratings.json` and restart the service.
+
 ## Verify and extend
 
 ```powershell

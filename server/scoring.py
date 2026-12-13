@@ -1,9 +1,13 @@
 """Validate submissions and apply the centrally configured scoring curves."""
+import json
 import re
 
 import chess
 
-from .config import CLASSES, SCORING
+from .config import CLASSES, DATA, SCORING
+
+RATINGS_PATH = DATA / "ratings.json"
+RATINGS = json.loads(RATINGS_PATH.read_text(encoding="utf-8")) if RATINGS_PATH.exists() else {}
 
 
 def interpolate(points, difference):
@@ -57,6 +61,12 @@ def grade(question, secret, guess):
         if selected:
             details["after"] = selected["after"]
             details["playedClass"] = selected["label"]
+        elif correct:
+            details["playedClass"] = question["target"]
+        elif label := RATINGS.get(question.get("id"), {}).get(guess):
+            details["playedClass"] = label
+    if mode == "elo" and question.get("id") in RATINGS:
+        details["ratings"] = RATINGS[question["id"]]
     return {
         "mode": mode,
         "points": points,

@@ -98,6 +98,19 @@ class QuestionBankTests(TestCase):
             wrong = next(option["id"] for option in public["options"] if option["id"] not in answer["value"])
             self.assertEqual(grade(public, answer, wrong)["points"], 0)
 
+    def test_review_ratings_cover_the_bank(self):
+        for question_id in self.store.ids["elo"]:
+            public, answer = self.store.question(question_id)
+            ratings = grade(public, answer, answer["value"])["ratings"]
+            self.assertEqual(len(ratings), len(public["moves"]))
+            self.assertTrue(set(ratings) <= SCORING["similar"].keys())
+        for question_id in self.store.ids["hunter"]:
+            public, answer = self.store.question(question_id)
+            for move in chess.Board(public["fen"]).legal_moves:
+                result = grade(public, answer, move.uci())
+                self.assertIn(result["playedClass"], SCORING["similar"])
+                self.assertEqual(result["playedClass"] == public["target"], result["correct"])
+
     def test_move_labels_and_alternatives(self):
         labels = Counter()
         for question_id in self.store.ids["hunter"]:
