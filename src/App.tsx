@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
-import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, CircleHelp, Copy, RotateCcw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, CircleHelp, Copy, RotateCcw, X } from 'lucide-react'
 import { api, readLocal, writeLocal } from './api'
 import { formatGuess, pieceImage } from './chess'
 import { DAILY_MAX, MODE, MODES, type Daily, type Guess, type ModeId, type Overview, type Practice } from './contracts'
@@ -41,7 +41,7 @@ function useRemote<T>(load: () => Promise<T>) {
 }
 
 function Brand() {
-  return <a className="brand" href="#home" aria-label="Chesstle home"><span className="brand-mark"><i /><i /><i /><i /></span>chesstle<span>.</span></a>
+  return <a className="brand" href="#home" aria-label="Chesstle home"><img src="/pixel-n.png" alt="" />Chesstle</a>
 }
 
 function Header({ route }: { route: string }) {
@@ -66,6 +66,8 @@ function Header({ route }: { route: string }) {
         <p>Read each board and make your guess. Every round is worth up to 100 points, with partial credit for close estimates.</p>
         <dl>
           <div><dt>Daily challenge</dt><dd>Six rounds, one of each puzzle type. A new set arrives at midnight UTC, and your progress is saved on this device.</dd></div>
+          <div><dt>Board notes</dt><dd>Right-drag to draw arrows or right-click to mark a square. Hold Shift for green, Ctrl for red or Alt for blue. Repeat to remove a mark, or left-click to clear all. On touchscreens use the pencil above the board.</dd></div>
+          <div><dt>Move review</dt><dd>After answering, hover over a badge or read the label above the board. Ratings use Chesstle’s own Stockfish analysis.</dd></div>
           <div><dt>Practice</dt><dd>Pick a puzzle type and play as many rounds as you like. Your stats are saved locally.</dd></div>
         </dl>
         <form method="dialog"><button className="button button--primary">Got it</button></form>
@@ -78,7 +80,7 @@ function ModeList() {
   return <ol className="mode-list">
     {MODES.map(mode => <li key={mode.id}>
       <a href={`#practice/${mode.id}`}>
-        <span className="mode-piece"><img src={pieceImage('w', mode.piece)} alt="" /></span>
+        <span className="mode-piece"><img src={`/pixel-${mode.piece}.png`} alt="" /></span>
         <span className="mode-name">{mode.name}</span>
         <span className="mode-blurb">{mode.blurb}</span>
         <ArrowRight className="mode-arrow" size={22} aria-hidden="true" />
@@ -95,14 +97,14 @@ function Home() {
   return <main id="main" className="home">
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero-image" aria-hidden="true" />
-      <div className="hero-shade" aria-hidden="true" />
+
       <div className="wide hero-inner">
         <motion.div className="hero-copy" initial={reduced ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.44, ease: 'easeOut' }}>
-          <p className="eyebrow hero-eyebrow"><span />The daily chess game</p>
-          <h1 id="hero-title">Chesstle<span>.</span></h1>
-          <p className="hero-line">How well do you read the board?</p>
-          <p className="hero-description">Six chess puzzles. One score. No match to play.</p>
+          <p className="eyebrow hero-eyebrow"><span />Daily chess puzzles</p>
+          <h1 id="hero-title"><img src="/wordmark.png" alt="Chesstle" /></h1>
+          <p className="hero-line">Six puzzles. One daily score.</p>
+
           <div className="hero-actions">
             <a className="button button--primary" href="#daily">{button}<ArrowRight size={19} aria-hidden="true" /></a>
             <a className="button button--secondary" href="#practice">Practice</a>
@@ -114,10 +116,7 @@ function Home() {
         <span className="hero-date"><CalendarDays size={16} aria-hidden="true" />
           {data ? `${readableDate(data.date)} UTC · ${data.complete ? `${total(data)}/${DAILY_MAX} pts` : played ? `Round ${data.round + 1} of 6` : 'Daily challenge ready'}` : 'Daily challenge'}
         </span>
-        <a href="#practice-room" onClick={event => {
-          event.preventDefault()
-          document.getElementById('practice-room')?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth' })
-        }} className="explore-link">Explore the puzzles <ArrowDown size={16} /></a>
+
       </div>
     </section>
 
@@ -125,7 +124,7 @@ function Home() {
       <div className="wide roster-inner">
         <div className="roster-heading">
           <h2>Practice room</h2>
-          <p>Pick a puzzle and play at your own pace.</p>
+
           {data?.last && <p className="last-score">Last daily · {readableDate(data.last.date)} <strong>{data.last.score}/{DAILY_MAX}</strong></p>}
         </div>
         <ModeList />

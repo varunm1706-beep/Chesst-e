@@ -1,6 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { animate, useReducedMotion } from 'motion/react'
-import { pieceImage } from './chess'
 import { MODES, SCORING, type Result } from './contracts'
 
 export function Count({ value }: { value: number }) {
@@ -23,8 +22,8 @@ export function Collection({ results, current }: { results: Result[]; current?: 
         aria-label={`${mode.name}: ${result ? `${result.points} points` : 'unplayed'}`}
       >
         <span className="piece-token" style={{ '--earned': `${(result?.points ?? 0) / SCORING.maxRound * 100}%` } as CSSProperties}>
-          <img className="piece-token-base" src={pieceImage('w', mode.piece)} alt="" />
-          <img className="piece-token-earned" src={pieceImage('w', mode.piece)} alt="" />
+          <img className="piece-token-base" src={`/pixel-${mode.piece}.png`} alt="" />
+          <img className="piece-token-earned" src={`/pixel-${mode.piece}.png`} alt="" />
         </span>
         <span className="collection-caption">{result ? result.points : mode.short}</span>
       </li>

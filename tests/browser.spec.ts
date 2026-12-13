@@ -92,13 +92,19 @@ async function answer(page: Page, q: Question, drag = false) {
       await page.getByRole('button', { name: String(value), exact: true }).click()
       break
   }
+  await expect(page.locator('.move-badge')).toHaveCount(0)
   await page.getByRole('button', { name: q.mode === 'hunter' ? 'Submit move' : 'Submit guess' }).click()
   await expect(page.getByRole('heading', { name: 'Perfect round' })).toBeVisible()
+  if (q.mode === 'hunter' || q.mode === 'judge') {
+    await expect(page.locator('.move-badge')).toHaveAttribute('data-rating', q.mode === 'hunter' ? q.target : String(value))
+  }
   if (q.mode === 'mate' || q.mode === 'opening') {
     await page.getByRole('button', { name: 'Replay solution' }).click()
     await expect(page.locator('.replay-ply')).toHaveText(/^1\//)
   }
   if (q.mode === 'elo') {
+    await page.getByRole('button', { name: 'Next move', exact: true }).click()
+    await expect(page.locator('.move-badge')).toBeVisible()
     await expect(page.locator('.head-to-head')).toContainText(String(value))
     await expect(page.locator('.explanation')).toContainText(/checkmate|resignation/)
   }
@@ -199,4 +205,52 @@ test('a transient API failure shows a reason and can be retried', async ({ page 
   await page.unroute('**/api/daily?*')
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByRole('heading', { name: 'Who has the edge?' })).toBeVisible()
+})
+
+test('board notes toggle, clear and leave the answer untouched', async ({ page }) => {
+  await page.goto('/#practice/hunter')
+  const from = page.locator('[data-square="g1"]')
+  const to = page.locator('[data-square="f3"]')
+  async function arrow() {
+    await from.hover()
+    await page.mouse.down({ button: 'right' })
+    await to.hover()
+    await page.mouse.up({ button: 'right' })
+  }
+  await arrow()
+  await expect(page.locator('[data-arrow="g1f3"]')).toHaveCount(1)
+  await arrow()
+  await expect(page.locator('[data-arrow]')).toHaveCount(0)
+  await from.click({ button: 'right', modifiers: ['Shift'] })
+  await expect(page.locator('.annotations rect')).toHaveAttribute('fill','#16aa56')
+  await to.click()
+  await expect(page.locator('.annotations rect')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Draw on board' }).click()
+  await from.dragTo(to)
+  await expect(page.locator('[data-arrow="g1f3"]')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Submit move' })).toBeDisabled()
+})
+
+test('Move Hunter restores the submitted move and separates it from the solution', async ({ page }) => {
+  const response = page.waitForResponse(item => item.url().includes('/api/practice?mode=hunter'))
+  await page.goto('/#practice/hunter')
+  const q: Question = await (await response).json()
+  if (q.mode !== 'hunter') throw new Error('Expected a hunter position')
+  const accepted = rows[q.id].value as string[]
+  const moves = new Chess(q.fen).moves({ verbose: true }).map(move => move.lan)
+  const guess = moves.find(move => !accepted.includes(move)) ?? accepted[0]
+  await pickMove(page, q, guess)
+  await page.getByRole('button', { name: 'Submit move' }).click()
+  const badge = page.locator('.move-badge')
+  await expect(badge).toBeVisible()
+  const rating = await badge.getAttribute('data-rating')
+  expect(rating === q.target).toBe(accepted.includes(guess))
+  await page.reload()
+  await expect(badge).toHaveAttribute('data-rating', rating!)
+  await expect(page.locator(`[data-square="${guess.slice(2,4)}"]`)).toHaveClass(/board-square--last/)
+  await page.getByRole('button', { name: 'Replay solution' }).click()
+  await expect(badge).toHaveAttribute('data-rating', q.target)
+  await page.getByRole('button', { name: 'Your move' }).click()
+  await expect(badge).toHaveAttribute('data-rating', rating!)
+  await screenshot(page, 'desktop-move-review')
 })

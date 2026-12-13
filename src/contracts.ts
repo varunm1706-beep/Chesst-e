@@ -23,7 +23,7 @@ export type Guess = string | number
 export type Result = {
   points: number; mode: ModeId; correct: boolean; guess: Guess; answer: Guess
   explanation: string; line?: string[]; alternative?: string[]
-  bestMove?: string; playedClass?: string; aliases?: string[]
+  bestMove?: string; playedClass?: string; ratings?: string[]; aliases?: string[]
   before?: Evaluation; after?: Evaluation
   whitePlayer?: string; blackPlayer?: string; whiteRating?: number; blackRating?: number; outcome?: string
   source?: { name: string; url: string | null; eco?: string; game?: string; ply?: number }
