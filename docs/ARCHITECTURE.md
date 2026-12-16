@@ -1,71 +1,48 @@
-# Chesstle architecture and question bank
+# Architecture and evidence
 
-## Runtime
+## Catalog and rules
 
-React, TypeScript and Vite render the local game. `src/Board.tsx` handles accessible selection, dragging, legal targets and promotion. `src/chess.ts` reconstructs replay frames with chess.js and preserves piece identity through captures, castling and promotions. Motion and CSS handle short transitions, piece movement, evaluation and score reveals, with reduced-motion support.
+`scripts/generate.py` reads bounded source windows. It accepts rated standard games with numeric ratings, matching decisive PGN results, normal termination and a legal mainline. It records source, move history and evidence separately from the public projection. The opening files build a transposition index keyed by piece placement, turn, castling and legal en passant. Every replay retains a full starting FEN. Only legal moves change material. `python-chess` validates moves on the server. `chess.js` drives board interaction, SAN, piece identity and navigation. The opening solution starts at the standard initial position. Its clue starts at the real book exit.
 
-A single Python 3.12 process serves the production build and a JSON API over loopback. The standard library HTTP server and SQLite fit a one-device prototype and keep installation smaller than a separate framework and web-server stack. `server/store.py` reads the versioned bank and stores daily attempts in a separate SQLite file. `server/scoring.py` validates answers and grades them. Python-chess provides authoritative move validation. Neither the production frontend nor the question retrieval API includes unrevealed answer fields, source game IDs, or move evaluations.
+`scripts/engine.py` runs one Stockfish thread with 32 MiB of hash. The cache key includes executable fingerprint, settings, root FEN, history, depth, number of lines and any constrained root. A request deadline bounds search. Incomplete depths and bound-only scores are excluded. The admin generator and on-demand mate analysis share a nonblocking semaphore in the Python process. Normal daily deals, practice deals and grading perform no UCI search. Command-line ingestion has its own process and budget.
 
-- `GET /api/overview?player=…` returns current daily status and the most recent prior daily result, when available.
-- `GET /api/daily?player=…` returns the current round’s public fields and already submitted results.
-- `POST /api/daily/answer` accepts a player, question ID and guess. `POST /api/daily/next` advances after grading. Each is transactional and safe to retry.
-- `GET /api/practice?mode=…&exclude=…` deals a question, avoiding already seen IDs until the pool is exhausted. `POST /api/practice/answer` validates and grades.
-- `src/contracts.ts` defines the discriminated public question and result types. `shared/modes.json` and `shared/scoring.json` are used by both runtime halves.
+`server/database.py` creates private SQLite tables with WAL and foreign keys. Puzzle identifiers hash normalized scenario identity. Matching positions and sources cannot cross between practice and daily pools. Catalog columns index mode, use, side, evaluation, phase, difficulty, target rating, mate distance, classification, theme, opening, ECO, variation and continuation length. Evidence includes engine details when applicable. Only the operator can see a full record. Run `scripts.review` to inspect current coverage. The old bank and screenshots document v0.1 only.
 
-Daily selection hashes the UTC date, mode and question-bank version, then indexes into the sorted mode IDs. A normal refresh reuses the browser’s player ID and resumes the recorded round, including an answer already submitted. Storage is scoped to the current browser and local server data directory. Practice stores public and revealed state in browser storage.
+## How Chesstle rates moves
 
-## Scoring
+The labels are independent heuristics. They have no guaranteed equivalence to another service. The engine evaluates root choices from the mover's perspective. Convert centipawns to a winning-chance proxy `(1 + tanh(cp / 385)) / 2`. Forced wins and losses are separate signed mate scores with proxy values 1 and 0. Store and display numeric evidence in White's perspective. A candidate's loss is the best available chance minus its own. A root line includes the expected opposing response.
 
-Every round is capped at 100 points. The curves in [shared/scoring.json](../shared/scoring.json) linearly interpolate between these absolute errors:
+- A single legal reply is Forced. Indexed continuations are Book.
+- A Best candidate must lead the runner-up by at least 38 centipawns in the ordering used for ranking. Forced mate scores sort outside the centipawn range. Closely tied roots are excluded from top-move questions.
+- Great and Brilliant require a consequential gap, at least 45% estimated mover chances, a runner-up below 85% and more than three legal moves. Obvious recaptures, routine captures and mate in one do not earn these labels. A sustained concession of two material points after both the second and fourth plies, an actual capture in reply and a chance gap of at least 12 percentage points can qualify as Brilliant. Otherwise the Great threshold is 23 points.
+- Miss requires an identifiable capture, check or forced win in the better line, at least 82% initial chances, an outcome around equality and 25 to under 41 points lost. Excellent, Good, Inaccuracy and Mistake use separated loss bands in `scripts/classification.py`. Blunder starts at 41 points. The gaps intentionally leave some moves inconclusive.
+- Hunter and Judge enumerate legal roots at depths 14 and 16. The best root and target label must agree. Candidate and best chance estimates must drift by less than seven and six points respectively. Hunter rejects a target if even one review label of that type lacks qualifying evidence. It accepts every qualifying move. Borderline midpoint labels support review only. Rating replay labels use depth 14, with a deeper confirmation attempt for exceptional moves. Only the six labels in `shared/scoring.json` can be puzzle targets.
+- Rating, evaluation and move labels remain estimates from the selected sample and depth. Difficulty thresholds are initial calibration choices. Phase uses remaining non-pawn material, with 20 or fewer weighted points classified as endgame. The generator records mode-specific complexity from volatility, replay quality and length, mate distance and branching, viable alternatives, tactical loss or opening familiarity and transpositions.
 
-| Mode | Full credit | Example partial credit | Zero |
-| --- | --- | --- | --- |
-| Evaluation | Within 0.15 pawns | 75 at a 1-pawn miss | 6+ pawns |
-| Elo | Within 25 points | 76 at a 150-point miss | 700+ points |
-| Mate | Exact | 65 if off by one, 30 if off by two | 4+ moves |
-| Hunter and Opening | An accepted legal move or opening family | — | Any other answer |
-| Judge | Exact label | 50 for an adjacent classification in the configured map | Other classifications |
+## Shortest mate
 
-Waiting carries no time penalty. The Daily Challenge collection fills a chess piece to the percentage earned in each round. Its six pieces and the round-by-round list accompany the total.
+`scripts/mates.py` checks distance against optional Gaviota tables for covered sparse positions, or requires two Stockfish analyses plus bounded proof. A shorter mate must be excluded. An attacking node needs one winning choice and a defending node must lose against every legal reply. A budget overrun is inconclusive. No candidate is published on an engine line alone. Exact table lines follow distance-optimal legal children. The engine-assisted route records up to three verified roots. Other roots can be checked after grading. The server recovers the original position from the player's ticket and validates the played prefix. It returns an opposing move and the available finding. An inconclusive search is distinct from losing the forced mate. The numerical guess alone controls the points.
 
-## Question sources and validation
+## Public protocol
 
-- [Lichess Open Database](https://database.lichess.org/) provides CC0 rated PGN and puzzle records. The initial Elo sample comes from the beginning of the January 2013 standard rated export. Only complete decisive records marked Normal are accepted. The generator validates the moves, verifies the matching PGN result, keeps games with at most 39 moves per side, and uses the final position and termination header to distinguish checkmate from resignation. Winning ratings are sampled from multiple bands. Ratings remain platform-specific.
-- Evaluation, Move Hunter and Move Judge sample positions from legally replayed rated games. Stockfish records centipawns or mate from the mover’s perspective, then the generator converts them to White’s perspective. Evaluation excludes positions with forced mate and scores beyond the input range.
-- Mate Count checks each puzzle’s legal move sequence and confirms its minimum distance at two Stockfish depths. The final principal variation must terminate in checkmate in exactly the expected number of mating-side moves. Simple generated king-and-queen or king-and-rook endings add variety. Where supplied, the small [Syzygy WDL reference tables](https://github.com/niklasf/python-chess/tree/master/data/syzygy/regular) independently confirm these endings are wins. Stockfish supplies the distance to mate.
-- [Lichess Chess Openings](https://github.com/lichess-org/chess-openings) provides the CC0 opening index for Opening Detective and Book moves. The generator tracks starting-piece identity through the opening sequence, groups identical patterns and drops clues shared by different named families. The result replays one matching named variation. Search recognises aliases where available.
-- Each SQLite row stores public fields and its answer with source provenance separately. The metadata records input hashes, engine binary hash, depth, worker settings, seed and bank version.
+All API calls use same-origin JSON POST with `X-Chesstle: 1` and cookies. The player cookie is random. The server uses its digest, an opaque play ticket and a round suffix. Public responses are constructed from public fields. Puzzle IDs, catalog metadata and unrevealed secrets stay private. Only the grading transaction adds answers. The server ignores client score claims.
 
-## Move classification
+| Endpoint | Purpose |
+| --- | --- |
+| `/api/overview` | Server date, zone, resumed status and most recent prior completion |
+| `/api/daily` | Bind or resume one play per anonymous player and server date |
+| `/api/daily/answer` and `/api/daily/next` | Grade or advance once under an immediate transaction |
+| `/api/practice` and `/api/practice/answer` | Independent uniform draws over available difficulties, then validated practice positions in that level. Previously dealt tickets exclude those puzzles for the same player. A bounded background queue generates replacements using randomized source offsets. Each ticket is graded once. |
+| `/api/mate` | Analyze a legal continuation for the owner's submitted mate ticket |
+| `/api/admin/login` | Rate-limited key verification and one-hour opaque session |
+| `/api/admin` and `/api/admin/search` | Authenticated overview, drafting, publication, logout and candidate searches |
 
-Hunter and Judge use the same independent classifier in `scripts/classification.py`. A single legal move is Forced. Indexed continuations from a recognised opening path are Book, and every indexed move is accepted when Hunter asks for one. Other positions use Stockfish’s best and runner-up lines, an evaluation-to-winning-chances curve, the evaluation of the candidate move, and material changes along the principal variation. Clear top moves receive Best, Great, or Brilliant according to how far they lead and whether a sustained material sacrifice holds the position. Defined loss bands give Excellent, Good, Inaccuracy, Mistake, or Blunder. A move that lets a strong winning position slip back toward equality can be Miss.
+The admin digest uses a high-entropy random key. Session tokens are stored as hashes. Cookies are HttpOnly and SameSite Strict, with Secure and the host prefix on HTTPS. Requests require the configured origin, Host, content type, header and bounded body. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) and [CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html). These controls assume private filesystem access and a trusted loopback host. Anonymous cookies cannot establish a unique human identity. Clearing a profile loses access to that identity. This release does not include account recovery or competitive anti-cheating guarantees.
 
-Source-game candidates must retain the same classification at both analysis depths, and the top move must be stable between them. The classifier excludes gaps between confidence bands and questions where several moves are effectively tied for first. These original labels use Chessstle’s thresholds.
+## Publication and results
 
-## Generate additional questions
+`server/publishing.py` selects a mixed set of distinct positions. It prefers infrequently used puzzles, winning players and an evaluation endgame every third day when available. Easy, medium and hard count as 1, 2 and 3. Automatic selection requires at least two levels and a total from 10 through 14. A bounded search favors 12. Only an explicit override permits another mix. Search tolerances are evaluated in tenths. All other predicates remain mandatory.
 
-Download [Stockfish 18](https://github.com/official-stockfish/Stockfish/releases/tag/sf_18) for your Windows CPU, unpack it, and set `$stockfish` to the executable path. The initial build used the AVX2 binary. The following pulls bounded samples and the pinned opening revision into the ignored cache:
+A publication creates an immutable edition with six slots in one immediate transaction. Version, draft revision and affected attempt count are checked inside it. Replacements never rebind attempts. Recovery copies configuration to a draft. Promotion retires the old schedule atomically upon publication. The latest unretired edition for the server calendar date is active. Automatic deals exclude positions reserved on other current or future dates. Previous editions remain addressable only through their bound player tickets or administrator history.
 
-```powershell
-New-Item -ItemType Directory -Force .cache, .cache/syzygy | Out-Null
-curl.exe --fail --location --range 0-1048575 https://database.lichess.org/standard/lichess_db_standard_rated_2013-01.pgn.zst -o .cache/rated-part.pgn.zst
-curl.exe --fail --location --range 0-6291455 https://database.lichess.org/lichess_db_puzzle.csv.zst -o .cache/puzzles-part.csv.zst
-$openingRevision = '48a8c0e733facfdc9a3723fe882e51ec28014074'
-foreach ($letter in 'a','b','c','d','e') {
-    curl.exe --fail --location "https://raw.githubusercontent.com/lichess-org/chess-openings/$openingRevision/$letter.tsv" -o ".cache/$letter.tsv"
-}
-foreach ($file in 'KQvK.rtbw','KRvK.rtbw') {
-    curl.exe --fail --location "https://raw.githubusercontent.com/niklasf/python-chess/master/data/syzygy/regular/$file" -o ".cache/syzygy/$file"
-}
-.\.venv\Scripts\python.exe -m scripts.generate --stockfish $stockfish `
-  --games .cache/rated-part.pgn.zst --puzzles .cache/puzzles-part.csv.zst `
-  --syzygy .cache/syzygy --scan-games 3800 --scan-positions 360 --scan-puzzles 20000 --limit 24
-```
-
-The puzzle export changes over time. Exact reproduction requires source files matching the recorded hashes. Otherwise the same command produces a new reproducibly selected bank for those inputs. For more questions, increase `--limit` and the scan limits and supply larger local PGN and puzzle samples. The generator accepts both plain-text and Zstandard inputs. Engine output is cached by binary, position history and analysis settings. Use `--output` to review a new bank separately. Restart the service after installing a new bank so all questions and attempts use the new version.
-
-## Assets and known limitations
-
-- The original amber-knight hero artwork was generated for Chesstle. Cburnett’s pieces are redistributed under CC BY-SA 3.0. Manrope and Space Grotesk are bundled under the SIL Open Font License. The source attribution and bundled licence notices are in [public](../public/). Lucide icons are distributed under the ISC licence.
-- The initial rating sample is historically narrow. Opening clues are multiple choice with alias-aware filtering. The initial move bank represents the classifications that met the generator’s confidence thresholds, so some offered labels have few or no examples. Local finite-depth evaluations and principal variations can differ from other depths and engine versions.
-- Daily play requires the same browser profile and local attempts database to resume. The previous-date summary shows the most recent completed daily for that player. Screenshots and mobile verification use browser viewport emulation.
+Every completed play contributes one server-computed score to its edition. The histogram has twenty 30-point bins, with 600 included in the final bin. Percentile counts lower scores and half of ties, divided by the observed population. A single participant receives the count and mean only alongside the histogram. Normal overlays require at least 40 scores, positive variance, absolute skew below 0.75, excess kurtosis magnitude below 1 and a bounded empirical CDF discrepancy. This conservative display heuristic is not a formal normality test. The curve is scaled to counts per bin. The 600-point visual uses cumulative score, independent of which round earned the points.

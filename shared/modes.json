@@ -1,8 +1,8 @@
 [
-  {"id":"evaluation","name":"Evaluation Guesser","short":"Evaluation","piece":"p","blurb":"Read the position. Call the advantage.","prompt":"Who has the edge?","help":"Estimate the position in pawns. Positive values favour White."},
-  {"id":"elo","name":"Elo Guesser","short":"Elo","piece":"n","blurb":"Read a real game. Guess the winner’s rating.","prompt":"Rate the winner.","help":"Replay the game and estimate the winner’s Lichess rating."},
-  {"id":"mate","name":"Mate Count","short":"Mate","piece":"b","blurb":"Count the moves to forced checkmate.","prompt":"How far to mate?","help":"Count moves by the mating side against best defence."},
+  {"id":"evaluation","name":"Guess the Eval Bar","short":"Evaluation","piece":"p","blurb":"Read the position. Call the advantage.","prompt":"Who has the edge?","help":"Estimate the position in pawns. Positive values favour White."},
+  {"id":"elo","name":"Guess the Rating","short":"Elo","piece":"n","blurb":"Read a real game. Guess the highlighted player’s rating.","prompt":"Estimate the rating.","help":"Replay the game and estimate the highlighted player’s Lichess rating."},
+  {"id":"mate","name":"Mate Sequence","short":"Mate","piece":"b","blurb":"Count the moves to forced checkmate.","prompt":"How far to mate?","help":"Count moves by the mating side against best defence."},
   {"id":"hunter","name":"Move Hunter","short":"Hunter","piece":"r","blurb":"Find the move that fits the brief.","prompt":"Find the move.","help":"Drag a piece or select its start and destination squares."},
-  {"id":"opening","name":"Opening Detective","short":"Opening","piece":"q","blurb":"Identify the opening from the missing pieces.","prompt":"What opening was played?","help":"Pieces that left their starting squares are hidden."},
-  {"id":"judge","name":"Move Judge","short":"Judge","piece":"k","blurb":"Watch a move. Decide how good it was.","prompt":"How good was that move?","help":"Watch the highlighted move, then choose its classification."}
+  {"id":"opening","name":"Opening Detective","short":"Opening","piece":"q","blurb":"Identify the opening from the continuation.","prompt":"What opening was played?","help":"Replay the moves after the hidden opening."},
+  {"id":"judge","name":"Judge the Move","short":"Judge","piece":"k","blurb":"Watch a move. Decide how good it was.","prompt":"How good was that move?","help":"Watch the highlighted move, then choose its classification."}
 ]

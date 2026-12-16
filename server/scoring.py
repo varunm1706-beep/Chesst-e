@@ -1,13 +1,9 @@
 """Validate submissions and apply the centrally configured scoring curves."""
-import json
 import re
 
 import chess
 
-from .config import CLASSES, DATA, SCORING
-
-RATINGS_PATH = DATA / "ratings.json"
-RATINGS = json.loads(RATINGS_PATH.read_text(encoding="utf-8")) if RATINGS_PATH.exists() else {}
+from .config import TARGETS, SCORING
 
 
 def interpolate(points, difference):
@@ -49,7 +45,7 @@ def grade(question, secret, guess):
         points = SCORING["maxRound"] if correct else 0
         display_guess = next(option["name"] for option in question["options"] if guess == option["id"])
     else:
-        if not isinstance(guess, str) or guess not in CLASSES:
+        if not isinstance(guess, str) or guess not in TARGETS:
             raise ValueError("Select a move classification.")
         correct = guess == expected
         points = SCORING["maxRound"] if correct else (
@@ -58,15 +54,12 @@ def grade(question, secret, guess):
     details = {key: value for key, value in secret.items() if key != "value"}
     if mode == "hunter":
         selected = details.pop("moves", {}).get(guess)
-        if selected:
-            details["after"] = selected["after"]
-            details["playedClass"] = selected["label"]
-        elif correct:
-            details["playedClass"] = question["target"]
-        elif label := RATINGS.get(question.get("id"), {}).get(guess):
-            details["playedClass"] = label
-    if mode == "elo" and question.get("id") in RATINGS:
-        details["ratings"] = RATINGS[question["id"]]
+        if not selected:
+            raise ValueError("The candidate has incomplete analysis.")
+        details.update(after=selected["after"], playedClass=selected["label"], playedLine=selected["line"],
+                       explanation=selected["reason"])
+        if guess != next(iter(expected)):
+            details["alternative"] = secret["alternative"] or secret["line"]
     return {
         "mode": mode,
         "points": points,
