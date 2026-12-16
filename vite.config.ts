@@ -1,7 +1,11 @@
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  server: { proxy: { '/api': 'http://127.0.0.1:4173' } },
+  server: {
+    host: '127.0.0.1',
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/{data,.cache,server,scripts,tests,.venv}/**', '**/*.sqlite3*'] },
+    proxy: { '/api': { target: 'http://127.0.0.1:4173', changeOrigin: false } },
+  },
   build: {
     rollupOptions: {
       onwarn(warning, warn) {

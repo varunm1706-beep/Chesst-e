@@ -13,24 +13,23 @@ export const turnName = (fen: string) => side(fen.split(' ')[1])
 export const uci = (from: string, to: string, promotion = '') => from + to + promotion
 
 export type Piece = { id: string; color: string; type: string; square: Square }
-export type Frame = { pieces: Piece[]; last: Square[]; san?: string; check?: Square }
+export type Frame = { fen: string; mate: boolean; pieces: Piece[]; last: Square[]; san?: string; check?: Square }
 
 function makeFrame(chess: Chess, ids: Map<Square, string>, last: Square[], san?: string): Frame {
   const pieces = chess.board().flat().flatMap(piece => piece && ids.has(piece.square) ?
     [{ id: ids.get(piece.square)!, color: piece.color, type: piece.type, square: piece.square }] : [],
   )
   return {
-    pieces, last, san,
+    fen: chess.fen(), mate: chess.isCheckmate(), pieces, last, san,
     check: chess.isCheck() ? pieces.find(piece => piece.type === 'k' && piece.color === chess.turn())?.square : undefined,
   }
 }
 
-export function makeFrames(fen: string, moves: string[] = [], missing: string[] = []) {
+export function makeFrames(fen: string, moves: string[] = []) {
   const chess = new Chess(fen)
   const ids = new Map<Square, string>()
   for (const piece of chess.board().flat()) if (piece) ids.set(piece.square, piece.square)
   const frames = [makeFrame(chess, ids, [])]
-  if (missing.length) frames[0].pieces = frames[0].pieces.filter(piece => !missing.includes(piece.square))
   for (const uci of moves) {
     const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
     const id = ids.get(move.from)!

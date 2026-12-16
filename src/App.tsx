@@ -1,14 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
-import { ArrowLeft, ArrowRight, CalendarDays, CircleHelp, Copy, RotateCcw, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { ArrowLeft, ArrowRight, CircleHelp, Copy, RotateCcw, X } from 'lucide-react'
 import { api, readLocal, writeLocal } from './api'
 import { formatGuess, pieceImage } from './chess'
 import { DAILY_MAX, MODE, MODES, type Daily, type Guess, type ModeId, type Overview, type Practice } from './contracts'
 import { Round } from './Round'
-import { Collection, Count, StateMessage } from './ui'
+import { StateMessage } from './ui'
+import { Preferences } from './Settings'
+import { Figure } from './Figure'
+import { Arcade } from './Arcade'
+import { Badge } from './Badge'
+import { Finale } from './Finale'
+import { uiSound, unlock, useSettings } from './audio'
+import './arcade.css'
+const ControlRoom = lazy(()=>import('./ControlRoom'))
 
 const EMPTY_PRACTICE: Practice = { seen: [], question: null, result: null, rounds: 0, points: 0, best: 0 }
-const practiceKey = (mode: ModeId) => `chesstle.practice.v1.${mode}`
+const practiceKey = (mode: ModeId) => `chesstle.practice.v2.${mode}`
 const total = (daily: Daily) => daily.results.reduce((score, result) => score + result.points, 0)
 const readableDate = (iso: string) => new Intl.DateTimeFormat('en', {
   month: 'short', day: 'numeric', timeZone: 'UTC',
@@ -41,22 +49,23 @@ function useRemote<T>(load: () => Promise<T>) {
 }
 
 function Brand() {
-  return <a className="brand" href="#home" aria-label="Chesstle home"><img src="/pixel-n.png" alt="" />Chesstle</a>
+  return <a className="brand" href="#home" aria-label="Chesstle home"><img src="/check.svg" alt="" /><span>Chesstle</span></a>
 }
 
 function Header({ route }: { route: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   return <>
-    <header className="site-header">
+    <header className="site-header" data-home={!route || route === 'home'}>
       <div className="header-inner">
         <Brand />
-        <nav aria-label="Game">
+        {route && route !== 'home' && <nav aria-label="Game">
           <a href="#daily" aria-current={route === 'daily' ? 'page' : undefined}>Daily challenge</a>
           <a href="#practice" aria-current={route.startsWith('practice') ? 'page' : undefined}>Practice</a>
-        </nav>
+        </nav>}
+        <div className="tools"><Preferences/>
         <button className="icon-button help-button" type="button" aria-label="How to play" onClick={() => dialog.current?.showModal()}>
           <CircleHelp size={21} />
-        </button>
+        </button></div>
       </div>
     </header>
     <dialog className="help-dialog" ref={dialog} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
@@ -65,10 +74,11 @@ function Header({ route }: { route: string }) {
         <h2>How to play</h2>
         <p>Read each board and make your guess. Every round is worth up to 100 points, with partial credit for close estimates.</p>
         <dl>
-          <div><dt>Daily challenge</dt><dd>Six rounds, one of each puzzle type. A new set arrives at midnight UTC, and your progress is saved on this device.</dd></div>
-          <div><dt>Board notes</dt><dd>Right-drag to draw arrows or right-click to mark a square. Hold Shift for green, Ctrl for red or Alt for blue. Repeat to remove a mark, or left-click to clear all. On touchscreens use the pencil above the board.</dd></div>
+          <div><dt>Daily challenge</dt><dd>Six rounds, one of each puzzle type. A new set arrives at midnight in the challenge time zone, and your progress is saved on this device.</dd></div>
+          <div><dt>Board notes</dt><dd>Right-drag to draw arrows or right-click to mark a square. Hold Shift for green, Ctrl for red or Alt for blue. Repeat to remove a mark, or left-click to clear all.</dd></div>
           <div><dt>Move review</dt><dd>After answering, hover over a badge or read the label above the board. Ratings use Chesstle’s own Stockfish analysis.</dd></div>
           <div><dt>Practice</dt><dd>Pick a puzzle type and play as many rounds as you like. Your stats are saved locally.</dd></div>
+          <div><dt>On the home screen</dt><dd>Tap a piece on a dotted path to move it. Use Sound and motion to turn off automatic moves.</dd></div>
         </dl>
         <form method="dialog"><button className="button button--primary">Got it</button></form>
       </div>
@@ -76,81 +86,65 @@ function Header({ route }: { route: string }) {
   </>
 }
 
-function ModeList() {
-  return <ol className="mode-list">
-    {MODES.map(mode => <li key={mode.id}>
-      <a href={`#practice/${mode.id}`}>
-        <span className="mode-piece"><img src={`/pixel-${mode.piece}.png`} alt="" /></span>
-        <span className="mode-name">{mode.name}</span>
-        <span className="mode-blurb">{mode.blurb}</span>
-        <ArrowRight className="mode-arrow" size={22} aria-hidden="true" />
-      </a>
-    </li>)}
-  </ol>
+function ModeList({ preview }: { preview?: boolean }) {
+  const [current, setCurrent] = useState<typeof MODES[number]>()
+  const labels = {evaluation:'Eval', elo:'Rating', mate:'Mate', hunter:'Hunter', opening:'Opening', judge:'Judge'}
+  return <nav aria-label="Practice by mode" className={preview ? 'practice-rank' : 'shortcuts'}>
+    <ol className="mode-list" onPointerLeave={()=>setCurrent(undefined)}
+      onBlur={event=>{if (!event.currentTarget.contains(event.relatedTarget)) setCurrent(undefined)}}>
+      {MODES.map(mode => <li key={mode.id}>
+        <a href={`#practice/${mode.id}`} aria-label={mode.name} title={mode.name} data-active={preview && current === mode}
+          onPointerEnter={()=>setCurrent(mode)} onFocus={()=>setCurrent(mode)}>
+          <span className="mode-piece"><Figure piece={mode.piece}/></span>
+          <span className="mode-name">{preview ? mode.name : labels[mode.id]}</span>
+        </a>
+      </li>)}
+    </ol>
+    {preview && <p className="mode-preview" key={current?.id}>{current?.blurb ?? 'Choose a piece to start a round.'}</p>}
+  </nav>
 }
 
 function Home() {
   const { data, error, retry } = useRemote(api.overview)
-  const reduced = useReducedMotion()
-  const played = Boolean(data?.results.length)
+  const played = Boolean(data?.question || data?.results.length)
   const button = data?.complete ? 'View today’s result' : played ? 'Resume daily challenge' : 'Play daily challenge'
   return <main id="main" className="home">
-    <section className="hero" aria-labelledby="hero-title">
-      <div className="hero-image" aria-hidden="true" />
-
-      <div className="wide hero-inner">
-        <motion.div className="hero-copy" initial={reduced ? false : { opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.44, ease: 'easeOut' }}>
-          <p className="eyebrow hero-eyebrow"><span />Daily chess puzzles</p>
-          <h1 id="hero-title"><img src="/wordmark.png" alt="Chesstle" /></h1>
-          <p className="hero-line">Six puzzles. One daily score.</p>
-
-          <div className="hero-actions">
-            <a className="button button--primary" href="#daily">{button}<ArrowRight size={19} aria-hidden="true" /></a>
-            <a className="button button--secondary" href="#practice">Practice</a>
-          </div>
-          {error && <p className="hero-error" role="alert">{error} <button className="text-button" type="button" onClick={retry}>Retry</button></p>}
-        </motion.div>
-      </div>
-      <div className="hero-caption wide">
-        <span className="hero-date"><CalendarDays size={16} aria-hidden="true" />
-          {data ? `${readableDate(data.date)} UTC · ${data.complete ? `${total(data)}/${DAILY_MAX} pts` : played ? `Round ${data.round + 1} of 6` : 'Daily challenge ready'}` : 'Daily challenge'}
-        </span>
-
-      </div>
-    </section>
-
-    <section id="practice-room" className="roster">
-      <div className="wide roster-inner">
-        <div className="roster-heading">
-          <h2>Practice room</h2>
-
-          {data?.last && <p className="last-score">Last daily · {readableDate(data.last.date)} <strong>{data.last.score}/{DAILY_MAX}</strong></p>}
+    <div className="title-screen">
+      <div className="title-lockup">
+        <h1 aria-label="Chesstle">Chess<span className="castle-t">t</span>le</h1>
+        <p>Six puzzles. One daily score.</p>
+        <div className="play-actions">
+          <a className="button button--primary" href="#daily">{button}<ArrowRight size={17} aria-hidden="true"/></a>
+          <a className="button button--secondary" href="#practice">Practice</a>
         </div>
-        <ModeList />
+        <div className="hero-date" role="status" data-ready={data?.ready}>
+          {data ? <><time dateTime={data.date} title={data.timezone}>{readableDate(data.date)}</time> · {data.complete ? `${total(data)}/${DAILY_MAX} pts` : played ? `Round ${data.round + 1} of 6` : data.ready ? 'Daily challenge ready' : 'Daily puzzles pending'}</> : 'Daily challenge'}
+        </div>
+        {error && <p className="error" role="alert">{error} <button className="text-button" type="button" onClick={retry}>Retry</button></p>}
+        {data?.last && <p className="last-score">Last daily · {readableDate(data.last.date)} <strong>{data.last.score}/{DAILY_MAX}</strong></p>}
       </div>
-    </section>
-    <Footer />
+      <Arcade/>
+    </div>
+    <ModeList/>
+    <Footer/>
   </main>
 }
 
 function Footer() {
-  return <footer className="site-footer"><div className="wide"><Brand /><a href="/pieces/NOTICE.txt" target="_blank" rel="noreferrer">Piece art credits</a></div></footer>
+  return <footer className="site-footer"><a href="/pieces/NOTICE.txt" target="_blank" rel="noreferrer">Piece art credits</a></footer>
 }
 
 function PracticeMenu() {
   const rounds = MODES.reduce((count, mode) => count + readLocal(practiceKey(mode.id), EMPTY_PRACTICE).rounds, 0)
   return <main id="main" className="practice-menu">
-    <div className="wide roster-inner">
-      <div className="roster-heading">
-        <a className="back-link" href="#home"><ArrowLeft size={16} /> Home</a>
-        <h1>Practice room</h1>
-        <p>Pick a puzzle. Play as many rounds as you like.</p>
-        {rounds > 0 && <p className="last-score">{rounds} practice {rounds === 1 ? 'round' : 'rounds'} played</p>}
-      </div>
-      <ModeList />
+    <div className="practice-inner">
+      <h1>Practice room</h1>
+      <p>Six modes. Unlimited rounds.</p>
+      <ModeList preview/>
+      {rounds > 0 && <p className="last-score">{rounds} practice {rounds === 1 ? 'round' : 'rounds'} played</p>}
+      <a className="back-link" href="#home"><ArrowLeft size={16} /> Home</a>
     </div>
-    <Footer />
+    <Footer/>
   </main>
 }
 
@@ -170,16 +164,16 @@ function DailyResults({ daily }: { daily: Daily }) {
   return <main id="main" className="game-page results-page">
     <a className="back-link" href="#home"><ArrowLeft size={16} /> Home</a>
     <div className="results-intro">
-      <p className="eyebrow">Daily challenge · {readableDate(daily.date)} UTC</p>
-      <h1>Daily results</h1>
-      <div className="total-score"><span><Count value={score} /></span><small>/{DAILY_MAX}</small></div>
+      <p className="eyebrow">Daily challenge · {readableDate(daily.date)} {daily.timezone} · v{daily.version}</p>
+      <h1>Daily Challenge Results</h1>
+      <Finale score={score} stats={daily.stats}/>
       <p>{score === DAILY_MAX ? 'A perfect read of the board.' : score >= 455 ? 'You read the board well today.' : score >= 265 ? 'A solid read. Here’s how each round went.' : 'Every position gives you something to take into the next game.'}</p>
     </div>
-    <Collection results={daily.results} />
+
     <ol className="results-list" aria-label="Daily round breakdown">
       {daily.results.map(result => <li key={result.mode}>
         <span className="breakdown-mode"><img src={pieceImage('w', MODE[result.mode].piece)} alt="" />{MODE[result.mode].name}</span>
-        <span className="breakdown-answers"><span>Guess <strong>{formatGuess(result.mode, result.guess)}</strong></span><span>Answer <strong>{formatGuess(result.mode, result.answer)}</strong></span></span>
+        <span className="breakdown-answers"><span>Guess {result.playedClass && <Badge label={result.playedClass}/>} <strong>{formatGuess(result.mode, result.guess)}</strong></span><span>Answer {result.mode==='judge' && <Badge label={String(result.answer)}/>} <strong>{formatGuess(result.mode, result.answer)}</strong></span></span>
         <span className="breakdown-score">{result.points}<small> / 100</small></span>
       </li>)}
     </ol>
@@ -223,10 +217,10 @@ function DailyGame() {
       <p>Daily challenge <span>·</span> Round {data.round + 1} of {MODES.length}</p>
       <span className="game-points"><strong>{total(data)}</strong> / {DAILY_MAX} pts</span>
     </div>
-    <Collection results={data.results} current={data.round} />
+
     <Round key={question.id} question={question} result={result} error={failure || error} pending={pending}
       onSubmit={guess => act('answer', guess)} onNext={() => act('next')} onReload={reload}
-      nextText={data.round === MODES.length - 1 ? 'See daily results' : 'Next round'} />
+      nextText={data.round === MODES.length - 1 ? 'See daily results' : 'Next Puzzle'} />
   </main>
 }
 
@@ -253,7 +247,7 @@ function PracticeGame({ mode }: { mode: ModeId }) {
     setError('')
     setPending(true)
     try {
-      const question = await api.practice(mode, state.seen)
+      const question = await api.practice(mode)
       save({ ...state, question, result: null,
         seen: question.cycleReset ? [question.id] : [question.id, ...state.seen].slice(0, 250) })
       if (state.question && live.current) window.scrollTo(0, 0)
@@ -287,28 +281,43 @@ function PracticeGame({ mode }: { mode: ModeId }) {
       <p>Practice <span>·</span> Round {state.rounds + (state.result ? 0 : 1)}</p>
       <span className="game-points"><strong>{state.points}</strong> pts</span>
     </div>
+    <Round key={state.question.id} question={state.question} result={state.result} error={error} pending={pending}
+      onSubmit={submit} onNext={next} onReload={next} nextText="Next Puzzle" />
     <div className="practice-stats">
-      <span><strong>{state.rounds}</strong> played</span>
-      <span><strong>{state.rounds ? Math.round(state.points / state.rounds) : '—'}</strong> avg</span>
-      <span><strong>{state.rounds ? state.best : '—'}</strong> best</span>
+      {state.rounds > 0 && <>
+        <span><strong>{state.rounds}</strong> played</span>
+        <span><strong>{Math.round(state.points / state.rounds)}</strong> avg</span>
+        <span><strong>{state.best}</strong> best</span>
+      </>}
       <button type="button" className="text-button" onClick={next} disabled={pending}><RotateCcw size={14} /> New position</button>
     </div>
-    <Round key={state.question.id} question={state.question} result={state.result} error={error} pending={pending}
-      onSubmit={submit} onNext={next} onReload={next} nextText="Next puzzle" />
   </main>
 }
 
 export function App() {
   const route = useRoute()
+  const {reduced} = useSettings()
+  useEffect(()=>{
+    document.documentElement.dataset.reduced=String(reduced)
+    window.addEventListener('click', uiSound, true)
+    window.addEventListener('pointerdown',unlock)
+    window.addEventListener('keydown',unlock)
+    return ()=>{
+      window.removeEventListener('click', uiSound, true)
+      window.removeEventListener('pointerdown',unlock)
+      window.removeEventListener('keydown',unlock)
+    }
+  },[reduced])
+  if (location.pathname.replace(/\/$/,'')==='/admin') return <Suspense fallback={<StateMessage/>}><ControlRoom/></Suspense>
   const mode = route.startsWith('practice/') ? route.split('/')[1] : ''
   const practice = MODES.find(candidate => candidate.id === mode)
   const content = route === 'daily' ? <DailyGame /> : practice ? <PracticeGame key={practice.id} mode={practice.id} />
     : route === 'practice' ? <PracticeMenu /> : <Home />
-  return <MotionConfig reducedMotion="user">
+  return <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
     <Header route={route} />
     <AnimatePresence mode="wait" initial={false}>
-      <motion.div key={route || 'home'} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>
+      <motion.div key={route || 'home'} initial={{ opacity: 0, y: reduced ? 0 : 5 }} animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.13 }}>
         {content}
       </motion.div>
     </AnimatePresence>

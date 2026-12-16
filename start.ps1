@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $python)) {
     python -m venv .venv
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
-$hasPythonDeps = & $python -c 'import importlib.util as u; print(bool(u.find_spec("chess") and u.find_spec("zstandard")))'
+$hasPythonDeps = & $python -c "import importlib.util as u; print(all(u.find_spec(name) for name in ('chess', 'zstandard', 'tzdata')))"
 if ($hasPythonDeps -ne 'True') {
     & $python -m pip install -r requirements.txt --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,20 +1,18 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Badge } from './Badge'
+import { Cinema } from './Cinema'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { useNotes } from './notes'
 import { Chess, type Square } from 'chess.js'
-import { FILES, SQUARES, pieceImage, pieceName, uci, type Frame } from './chess'
+import { SQUARES, pieceImage, pieceName, uci, type Frame } from './chess'
 
-type Props = { frame: Frame; fen: string; onMove?: (move: string) => void; preview?: string; rating?: string; drawing: boolean }
+type Props = { frame: Frame; fen: string; onMove?: (move: string) => void; preview?: string; rating?: string; black?: boolean; effect?: string; finish?: () => void }
 type Gesture = { from: Square; x0: number; y0: number; active: boolean }
-const col = (square: Square) => FILES.indexOf(square[0])
-const row = (square: Square) => 8 - Number(square[1])
 
-const symbols: Record<string, string> = {
-  Brilliant: '!!', Great: '!', Best: '★', Excellent: '✓', Good: '✓', Inaccuracy: '?!',
-  Mistake: '?', Blunder: '??', Miss: '×', Forced: '→', Book: 'B',
-}
-
-export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
-  const notes = useNotes(drawing, frame.last.join(''))
+export function Board({ frame, fen, onMove, preview, rating, black=false, effect, finish }: Props) {
+  const notes = useNotes(frame.fen, black)
+  const squares = black ? [...SQUARES].reverse() : SQUARES
+  const col = (s: Square) => squares.indexOf(s)%8
+  const row = (s: Square) => Math.floor(squares.indexOf(s)/8)
   const destination = frame.last[1]
   const game = useMemo(() => new Chess(fen), [fen])
   const root = useRef<HTMLDivElement>(null)
@@ -24,11 +22,17 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
   const [focus, setFocus] = useState<Square>(preview?.slice(0, 2) as Square || 'e2')
   const [selected, setSelected] = useState<Square | null>(null)
   const [promotion, setPromotion] = useState<{ from: Square; to: Square; options: string[] } | null>(null)
+  useEffect(()=>{
+    setSelected(null)
+    setPromotion(null)
+    setDrag(null)
+    gesture.current=null
+  },[frame.fen])
   const legal = useMemo(() => onMove ? game.moves({ verbose: true }) : [], [game, !!onMove])
   const canStart = (square: Square) => legal.some(move => move.from === square)
   const targets = new Set(legal.filter(move => move.from === selected).map(move => move.to))
   const bySquare = new Map(frame.pieces.map(piece => [piece.square, piece]))
-  const interactive = Boolean(onMove) && !drawing
+  const interactive = Boolean(onMove) && !effect
 
   function move(from: Square, to: Square) {
     const matching = legal.filter(move => move.from === from && move.to === to)
@@ -55,13 +59,14 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
   function pointerDown(event: PointerEvent, square: Square) {
     suppressClick.current = false
     if (!event.isPrimary || event.button !== 0 || !canStart(square)) return
+    event.currentTarget.setPointerCapture(event.pointerId)
     gesture.current = { from: square, x0: event.clientX, y0: event.clientY, active: false }
   }
 
   function pointerMove(event: PointerEvent<HTMLDivElement>) {
     const current = gesture.current
     if (!current || !event.isPrimary) return
-    if (!current.active && Math.hypot(event.clientX - current.x0, event.clientY - current.y0) < 8) return
+    if (!current.active && Math.hypot(event.clientX - current.x0, event.clientY - current.y0) < 3) return
     if (!current.active) {
       current.active = true
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -80,7 +85,7 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
     const rect = root.current.getBoundingClientRect()
     const x = Math.floor((event.clientX - rect.left) / rect.width * 8)
     const y = Math.floor((event.clientY - rect.top) / rect.height * 8)
-    if (x >= 0 && x < 8 && y >= 0 && y < 8) move(current.from, SQUARES[y * 8 + x])
+    if (x >= 0 && x < 8 && y >= 0 && y < 8) move(current.from, squares[y * 8 + x])
   }
 
   function key(event: KeyboardEvent, square: Square) {
@@ -88,26 +93,28 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
     const shift = shifts[event.key]
     if (!shift) return
     event.preventDefault()
+    event.stopPropagation()
     const x = Math.max(0, Math.min(7, col(square) + shift[0]))
     const y = Math.max(0, Math.min(7, row(square) + shift[1]))
-    const next = SQUARES[y * 8 + x]
+    const next = squares[y * 8 + x]
     setFocus(next)
     root.current?.querySelector<HTMLButtonElement>(`[data-square="${next}"]`)?.focus()
   }
 
   return (
-    <div
-      className={`board ${interactive || drawing ? 'board--interactive' : ''}`}
+    <div className="board-stage">
+    <div data-effect={effect || undefined} inert={!!effect}
+      className={`board ${interactive ? 'board--interactive' : ''}`}
       role="group" aria-label="Chessboard" ref={root}
       onContextMenu={event => event.preventDefault()}
       onPointerDownCapture={promotion ? undefined : notes.down}
-      onPointerMove={event => { notes.move(event); if (interactive) pointerMove(event) }}
+      onPointerMove={event => { if (interactive) pointerMove(event) }}
       onPointerUp={event => { notes.up(event); if (interactive) pointerUp(event) }}
       onPointerCancel={() => { notes.cancel(); gesture.current = null; setDrag(null); setSelected(null) }}
       onLostPointerCapture={notes.cancel}
       onPointerLeave={interactive ? () => { if (!gesture.current?.active) gesture.current = null } : undefined}
     >
-      {SQUARES.map(square => {
+      {squares.map(square => {
         const x = col(square)
         const y = row(square)
         const piece = bySquare.get(square)
@@ -115,30 +122,32 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
         const className = [
           'board-square', (x + y) % 2 ? 'board-square--dark' : 'board-square--light',
           frame.last.includes(square) ? 'board-square--last' : '', selected === square ? 'board-square--selected' : '',
-          frame.check === square ? 'board-square--check' : '', targets.has(square) ? (piece ? 'board-square--capture' : 'board-square--target') : '',
+          frame.check === square ? 'board-square--check' : '', targets.has(square) ? (piece || legal.some(m=>m.from===selected && m.to===square && m.isEnPassant()) ? 'board-square--capture' : 'board-square--target') : '',
         ].join(' ')
-        const notation = <>{x === 0 && <span className="rank">{8 - y}</span>}{y === 7 && <span className="file">{FILES[x]}</span>}</>
+        const notation = <>{x === 0 && <span className="rank">{square[1]}</span>}{y === 7 && <span className="file">{square[0]}</span>}</>
+        const distance = destination ? Math.hypot(col(destination)-x,row(destination)-y) : 0
+        const wave = effect && <i className="wave" style={{animationDelay: (effect==='Brilliant' ? distance : 10-distance)*44+'ms'}}/>
+        const end = frame.mate && piece?.type==='k' && <span className="king-end" data-lost={frame.check===square}>{frame.check===square ? 'Mate' : 'Winner'}</span>
         return interactive ? <button
           key={square} type="button" aria-label={label} aria-pressed={selected === square}
           data-square={square} tabIndex={focus === square ? 0 : -1} className={className}
           onPointerDown={event => pointerDown(event, square)} onClick={() => select(square)}
           onKeyDown={event => key(event, square)}
-        >{notation}</button> : <div key={square} data-square={square} className={className} aria-label={label} role="img">{notation}</div>
+        >{notation}{wave}{end}</button> : <div key={square} data-square={square} className={className} aria-label={label} role="img">{notation}{wave}{end}</div>
       })}
       {frame.pieces.map(piece => {
         const floating = drag?.from === piece.square
         const x = floating ? drag.x - 6.25 : col(piece.square) * 12.5
         const y = floating ? drag.y - 6.25 : row(piece.square) * 12.5
         return <img key={piece.id} className={`board-piece ${floating ? 'board-piece--drag' : ''}`} alt="" draggable={false}
-          src={pieceImage(piece.color, piece.type)} style={{ left: `${x}%`, top: `${y}%` }} />
+          data-focus={Boolean(effect && piece.square===destination)} src={pieceImage(piece.color, piece.type)} style={{ transform: `translate3d(${x*8}%, ${y*8}%, 0)` }} />
       })}
       {notes.overlay}
-      {rating && destination && <span className="move-badge" data-rating={rating} role="img"
-        aria-label={rating} title={rating} style={{
-          left: `${Math.min(95.9, (col(destination) + .92) * 12.5)}%`,
-          top: `${Math.max(4.1, (row(destination) + .1) * 12.5)}%`,
-        }}>{symbols[rating]}</span>}
-      {promotion && <div className="promotion" role="group" aria-label="Choose a promotion piece">
+      {rating && destination && <Badge label={rating} style={{
+        left: Math.min(96.5, (col(destination)+.91)*12.5)+'%',
+        top: Math.max(3.5, (row(destination)+.1)*12.5)+'%',
+      }}/>}
+      {interactive && promotion && <div className="promotion" role="group" aria-label="Choose a promotion piece">
         {promotion.options.map(option =>
           <button type="button" key={option} aria-label={`Promote to ${pieceName(game.turn(), option)}`} onClick={() => {
             onMove?.(uci(promotion.from, promotion.to, option)); setPromotion(null)
@@ -146,6 +155,8 @@ export function Board({ frame, fen, onMove, preview, rating, drawing }: Props) {
         )}
         <button type="button" onClick={() => setPromotion(null)}>Cancel</button>
       </div>}
+    </div>
+    {effect && finish && <Cinema black={black} label={effect} frame={frame} finish={finish}/>}
     </div>
   )
 }

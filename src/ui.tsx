@@ -1,34 +1,16 @@
-import { useEffect, useState, type CSSProperties } from 'react'
-import { animate, useReducedMotion } from 'motion/react'
-import { MODES, SCORING, type Result } from './contracts'
+import { useEffect, useState } from 'react'
+import { animate } from 'motion/react'
+import { useSettings } from './audio'
 
 export function Count({ value }: { value: number }) {
   const [number, setNumber] = useState(0)
-  const reduced = useReducedMotion()
+  const {reduced} = useSettings()
   useEffect(() => {
     if (reduced) return
     const controls = animate(0, value, { duration: 0.65, ease: 'easeOut', onUpdate: next => setNumber(Math.round(next)) })
     return () => controls.stop()
   }, [value, reduced])
   return <>{reduced ? value : number}</>
-}
-
-export function Collection({ results, current }: { results: Result[]; current?: number }) {
-  return <ol className="collection" aria-label="Points earned by round">
-    {MODES.map((mode, index) => {
-      const result = results[index]
-      return <li key={mode.id} className={`collection-slot ${index === current ? 'collection-slot--current' : ''}`}
-        aria-current={index === current ? 'step' : undefined}
-        aria-label={`${mode.name}: ${result ? `${result.points} points` : 'unplayed'}`}
-      >
-        <span className="piece-token" style={{ '--earned': `${(result?.points ?? 0) / SCORING.maxRound * 100}%` } as CSSProperties}>
-          <img className="piece-token-base" src={`/pixel-${mode.piece}.png`} alt="" />
-          <img className="piece-token-earned" src={`/pixel-${mode.piece}.png`} alt="" />
-        </span>
-        <span className="collection-caption">{result ? result.points : mode.short}</span>
-      </li>
-    })}
-  </ol>
 }
 
 export function StateMessage({ error, retry }: { error?: string; retry?: () => void }) {

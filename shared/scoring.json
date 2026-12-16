@@ -1,9 +1,10 @@
 {
   "maxRound": 100,
-  "range": {"evaluation": [-10, 10], "elo": [600, 3000], "mate": [1, 7]},
+  "range": {"evaluation": [-10, 10], "elo": [600, 3000], "mate": [3, 15]},
   "evaluation": [[0,100],[0.15,100],[0.5,90],[1,75],[2,48],[3,25],[5,5],[6,0]],
   "elo": [[0,100],[25,100],[75,92],[150,76],[300,45],[500,15],[700,0]],
   "mate": [[0,100],[1,65],[2,30],[3,10],[4,0]],
+  "targets": ["Brilliant", "Great", "Best", "Mistake", "Miss", "Blunder"],
   "similar": {
     "Brilliant": ["Great", "Best"],
     "Great": ["Brilliant", "Best", "Excellent"],

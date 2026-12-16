@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 data/*.sqlite3-*
 data/attempts.sqlite3
+
+data/arcade*.sqlite3*
+public/licensed/

@@ -1,0 +1,113 @@
+/* The title lives in the clear space between four miniature positions. */
+.home,.practice-menu { display:grid; min-height:calc(100svh - var(--header)); grid-template-rows:1fr auto auto }
+.title-screen { position:relative; display:grid; place-items:center; min-height:470px; isolation:isolate; overflow:clip }
+.title-lockup { text-align:center; position:relative; z-index:1; animation:enter .34s var(--ease) }
+.title-lockup h1 { font:700 clamp(64px,7.6vw,110px)/1 var(--display); letter-spacing:-.04em }
+.castle-t { position:relative }
+.castle-t::before {
+  content:''; position:absolute; left:50%; top:.20em; translate:-50%;
+  width:.258em; height:.16em; background:currentColor;
+  clip-path:polygon(0 0,25% 0,25% 38%,38% 38%,38% 0,62% 0,62% 38%,75% 38%,75% 0,100% 0,100% 68%,70% 100%,30% 100%,0 68%);
+}
+.title-lockup p,.practice-inner>p { margin-top:10px; font-size:16px; font-weight:550; color:var(--muted) }
+.play-actions { display:flex; justify-content:center; gap:10px; margin:28px auto 15px }
+.hero-date { color:var(--muted); font-size:12px; font-weight:650 }
+.hero-date::before { content:''; display:inline-block; vertical-align:2px; width:7px; height:7px; margin-right:7px; border-radius:50%; background:#92988e }
+.hero-date[data-ready=true]::before { background:#719f25 }
+p.last-score { font-size:13px; margin-top:12px }
+.playfield { position:absolute; inset:0; margin:auto; max-width:1600px; pointer-events:none; --cell:min(5.45vw,9.2svh,95px) }
+.study {
+  position:absolute; display:block; width:calc(4 * var(--cell)); aspect-ratio:4/3; padding:0; border:0; background:none;
+  color:var(--ink); pointer-events:auto; font:650 calc(.21 * var(--cell))/1 var(--display);
+  translate:var(--dx,0) var(--dy,0); transition:translate .45s var(--ease); touch-action:manipulation;
+}
+.study-n { left:10%; top:10%; rotate:-9deg }
+.study-r { right:11%; top:4%; rotate:8deg }
+.study-b { left:11%; bottom:7%; rotate:7deg }
+.study-q { right:12%; bottom:8%; rotate:-10deg }
+.study-b,.study-r { translate:calc(-1 * var(--dx,0px)) calc(-1 * var(--dy,0px)) }
+.squares { position:absolute; inset:0; fill:#e6eadd; overflow:visible }
+.squares rect:nth-child(3n) { opacity:.5 }
+.squares path { opacity:.62 }
+.study:is(:hover,:focus-visible) path[stroke] { animation:trace .72s linear 1 }
+.study[data-end="1"] path[stroke] { animation-direction:reverse }
+@keyframes trace { to { stroke-dashoffset:-.66 } }
+.study:is(:hover,:focus-visible) .traveller { background:#c1ed5866 }
+.squares circle { fill:#7c9251; transition:r .18s }
+.traveller {
+  position:absolute; width:25%; aspect-ratio:1; left:0; top:0;
+  transform:translate(calc(var(--x) * 100%),calc(var(--y) * 100%));
+  transition:transform .46s var(--ease), background var(--quick);
+}
+.study-n .traveller { transform:none; left:calc(var(--x) * 25%); top:calc(var(--y) * 100% / 3); transition:left .31s var(--ease) .18s, top .18s ease-in }
+.study-n[data-end="1"] .traveller { transition:left .31s ease-in, top .18s var(--ease) .31s }
+.figure { display:block; width:100%; height:100%; transition:transform .21s var(--ease) }
+.study .figure { transform:scale(1.06) }
+.study-n .figure { scale:-1 1 }
+.study:is(:hover,:focus-visible) .figure { transform:translateY(-7%) scale(1.13) }
+.study:active .figure { transform:scale(.92) }
+.study:is(:hover,:focus-visible) .squares circle { r:.153px; fill:var(--accent) }
+.algebraic { position:absolute; left:77%; top:77%; animation:enter .24s .4s backwards; color:var(--muted) }
+.study-r .algebraic { left:8%; top:15% }
+.study-b .algebraic { left:28%; top:87% }
+.mark,.miss { position:absolute; top:-10%; right:-21%; rotate:11deg; transition:scale .2s var(--ease); animation:stamp .26s .4s backwards; font-size:1.27em }
+.miss { right:78%; top:35%; rotate:-4deg; font-size:1em }
+.study:is(:hover,:focus-visible) :is(.mark,.miss) { scale:1.18 }
+.study:is(:hover,:focus-visible) .symbol { background:var(--badge) }
+.study .symbol { border-radius:50%; background:color-mix(in srgb,var(--badge) 77%,var(--paper)); transition:background .2s }
+.mode-list { display:grid; grid-template-columns:repeat(6,1fr); padding:0; list-style:none; margin:auto }
+.shortcuts { width:min(570px,94%); margin:0 auto 12px }
+.mode-list a { display:grid; justify-items:center; align-content:start; gap:6px; text-align:center; font-size:13px; font-weight:700; color:var(--muted) }
+.mode-list a:is(:hover,:focus-visible,[data-active=true]) { color:var(--ink) }
+.mode-piece { display:grid; place-items:center; width:40px; aspect-ratio:1; border-radius:5px; color:var(--ink); transition:background .18s }
+.shortcuts .figure { width:27px; height:27px }
+.mode-list a:is(:hover,:focus-visible,[data-active=true]) .mode-piece { background:var(--lime) }
+.mode-list a:is(:hover,:focus-visible,[data-active=true]) .figure { transform:translateY(-8%) rotate(5deg) }
+.mode-list a:active .figure { transform:scale(.94) }
+.practice-menu { grid-template-rows:1fr auto; justify-items:center; align-items:center }
+.practice-inner { width:min(790px,92%); text-align:center; margin:40px auto }
+.practice-inner h1 { font:700 clamp(36px,4.2vw,58px)/1 var(--display); letter-spacing:-.04em }
+.practice-rank { margin:48px auto 24px }
+.practice-rank .mode-list a { gap:16px }
+.practice-rank .mode-list a:is(:hover,:focus-visible,[data-active=true]) .mode-piece { background:var(--lime) }
+.practice-rank .mode-name { max-width:12ch; text-wrap:balance; font-size:15px; line-height:1.3 }
+.practice-rank .mode-piece { width:100%; background:#e9ecde; border-radius:0 }
+.practice-rank li:nth-child(even) .mode-piece { background:#dce3d1 }
+.practice-rank .figure { width:63%; height:63% }
+.mode-preview { font-size:15px; margin-top:32px; min-height:3em; animation:enter .16s var(--ease) }
+.practice-inner .back-link { margin-top:16px }
+@media(min-width:801px) and (max-width:960px) {
+  .study-n,.study-b { left:6% }
+  .study-r,.study-q { right:6% }
+}
+@media(max-width:800px) {
+  /* Keep a full move and its mark outside the title, even on short phones. */
+  .title-screen {
+    --cell:clamp(28px,min(9.5vw,calc(12svh - 50px)),55px);
+    min-height:0;
+    padding-block:calc(4 * var(--cell) + 12px);
+  }
+  .playfield { --cell:inherit; --edge:clamp(calc(.5 * var(--cell)),calc(25% - 56px - 1.5 * var(--cell)),10%) }
+  .title-lockup h1 { font-size:clamp(54px,14.4vw,76px) }
+  .study-n { left:8%; top:var(--edge) }
+  .study-r { right:8%; top:calc(.7 * var(--edge)) }
+  .study-b { left:10%; bottom:var(--edge) }
+  .study-q { right:9%; bottom:calc(.8 * var(--edge)) }
+  .practice-rank .mode-list { grid-template-columns:repeat(3,1fr); max-width:400px; row-gap:22px }
+  .practice-rank .mode-list a { gap:8px }
+  .practice-rank { margin:28px auto 8px }
+  .practice-rank .mode-name { font-size:14px }
+}
+@media(max-width:560px) {
+  .play-actions { margin-top:21px; gap:7px }
+  .play-actions .button { padding-inline:12px; font-size:13px; gap:6px }
+  .title-lockup p { font-size:15px }
+  .title-lockup { max-width:96% }
+  .shortcuts { width:98%; margin-bottom:4px }
+  .shortcuts .mode-list a { letter-spacing:-.02em; font-size:clamp(12px,3.08vw,13px); gap:3px }
+  .shortcuts .figure { width:24px; height:24px }
+  .shortcuts .mode-piece { width:34px }
+  .practice-inner { margin:24px auto }
+  .site-footer { padding:11px }
+  .study { font-size:max(10px,2.45vw) }
+}

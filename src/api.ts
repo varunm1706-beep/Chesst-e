@@ -1,8 +1,5 @@
 import type { Daily, Guess, ModeId, Overview, Question, Result } from './contracts'
 
-const playerKey = 'chesstle.player.v1'
-let currentPlayer: string | undefined
-
 export function readLocal<T>(key: string, fallback: T): T {
   try {
     const value = localStorage.getItem(key)
@@ -20,33 +17,29 @@ export function writeLocal(key: string, value: unknown) {
   }
 }
 
-function player() {
-  if (currentPlayer) return currentPlayer
-  currentPlayer = readLocal<string | null>(playerKey, null) || crypto.randomUUID()
-  writeLocal(playerKey, currentPlayer)
-  return currentPlayer
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
 }
 
-async function request<T>(path: string, data?: object): Promise<T> {
-  const response = await fetch(path, data ? {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  } : undefined)
+export async function request<T>(path: string, data: object = {}): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Chesstle': '1' },
+    body: JSON.stringify(data), cache: 'no-store',
+  })
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('The local game server returned an unexpected response.')
   }
   const result = await response.json()
-  if (!response.ok) throw new Error(result.error || 'The local game server could not complete that request.')
+  if (!response.ok) throw new ApiError(result.error || 'Request failed.', response.status)
   return result
 }
 
 export const api = {
-  overview: () => request<Overview>(`/api/overview?player=${player()}`),
-  daily: () => request<Daily>(`/api/daily?player=${player()}`),
-  dailyAnswer: (id: string, guess: Guess) => request<Daily>('/api/daily/answer', { player: player(), id, guess }),
-  dailyNext: (id: string) => request<Daily>('/api/daily/next', { player: player(), id }),
-  practice: (mode: ModeId, exclude: string[]) =>
-    request<Question>(`/api/practice?mode=${mode}&exclude=${encodeURIComponent(exclude.join(','))}`),
+  overview: () => request<Overview>('/api/overview'),
+  daily: () => request<Daily>('/api/daily'),
+  dailyAnswer: (id: string, guess: Guess) => request<Daily>('/api/daily/answer', { id, guess }),
+  dailyNext: (id: string) => request<Daily>('/api/daily/next', { id }),
+  practice: (mode: ModeId) => request<Question>('/api/practice', { mode }),
   practiceAnswer: (id: string, guess: Guess) => request<Result>('/api/practice/answer', { id, guess }),
+  mate: (id: string, moves: string[]) => request<{line: string[]; status: string}>('/api/mate', {id, moves}),
 }

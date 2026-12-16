@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import sqlite3
+import time
 
 import chess
 import chess.engine
@@ -38,6 +39,7 @@ class Analysis(AbstractContextManager):
         self.engine.configure({**self.settings, **({"SyzygyPath": str(syzygy)} if syzygy else {})})
         self.name = self.engine.id["name"]
         self.syzygy = str(syzygy or "")
+        self.deadline = None
         self.db = sqlite3.connect(cache)
         self.db.execute("CREATE TABLE IF NOT EXISTS analysis (key TEXT PRIMARY KEY, value TEXT)")
 
@@ -48,6 +50,8 @@ class Analysis(AbstractContextManager):
             self.db.close()
 
     def lines(self, board, depth, count=1, root=None):
+        if self.deadline and time.monotonic() >= self.deadline:
+            raise TimeoutError("Analysis budget exhausted.")
         key = json.dumps([
             self.fingerprint, self.settings, self.syzygy, board.root().fen(),
             [move.uci() for move in board.move_stack], depth, count, root,
@@ -56,11 +60,13 @@ class Analysis(AbstractContextManager):
         if cached:
             return [Line(**item) for item in json.loads(cached[0])]
         infos = self.engine.analyse(
-            board, chess.engine.Limit(depth=depth), multipv=count, game=object(),
+            board, chess.engine.Limit(depth=depth, time=max(.05, self.deadline - time.monotonic()) if self.deadline else None), multipv=count, game=object(),
             root_moves=[chess.Move.from_uci(root)] if root else None,
         )
         result = []
         for info in infos:
+            if info.get("depth", 0) < depth or info.get("lowerbound") or info.get("upperbound"):
+                raise TimeoutError("Stockfish did not finish the requested depth.")
             score = info["score"].pov(board.turn)
             result.append({
                 "cp": score.score(), "mate": score.mate(),

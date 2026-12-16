@@ -43,7 +43,10 @@ def sacrifice(board, line):
     for move in line.pv[:4]:
         after.push_uci(move)
         deltas.append(balance(after, side) - before)
-    return deltas[1] <= -2 and deltas[3] <= -2
+    # Require a sustained concession and a reply that takes material.
+    reply = board.copy(stack=False)
+    reply.push_uci(line.pv[0])
+    return reply.is_capture(chess.Move.from_uci(line.pv[1])) and deltas[1] <= -2 and deltas[3] <= -2
 
 
 def classify(board, candidate, best, second, book_moves=()):
@@ -60,13 +63,20 @@ def classify(board, candidate, best, second, book_moves=()):
         if second is None or best.rank - second.rank < BEST_GAP_CP:
             return None
         gap = best_chance - win_chance(second)
-        if best_chance >= .47 and sacrifice(board, best):
+        played = chess.Move.from_uci(move)
+        recapture = bool(board.move_stack and board.peek().to_square == played.to_square and board.is_capture(played))
+        concession = sacrifice(board, best)
+        routine = recapture or board.legal_moves.count() <= 3 or best.mate == 1 or (board.is_capture(played) and not concession)
+        critical = best_chance >= .45 and win_chance(second) < .85 and gap >= .12
+        if critical and not routine and concession:
             return Classification("Brilliant", "The principal line gives up material and still leaves the mover at least level.")
-        if gap >= GREAT_GAP:
+        if critical and not routine and gap >= GREAT_GAP:
             return Classification("Great", "The runner-up gives away a large share of the mover’s winning chances.")
         return Classification("Best", "Stockfish ranks this clearly ahead of the other legal moves at the recorded depth.")
 
-    if best_chance >= .82 and .40 <= candidate_chance <= .64 and loss >= .25:
+    resource = chess.Move.from_uci(best.pv[0])
+    tactical = best.mate or board.gives_check(resource) or board.is_capture(resource)
+    if tactical and best_chance >= .82 and .40 <= candidate_chance <= .64 and .25 <= loss < .41:
         return Classification("Miss", "The position offered a winning continuation, but this move lets the opponent back into the game.")
     for label, floor, ceiling in LOSS_BANDS:
         if floor <= loss < ceiling:
@@ -79,3 +89,15 @@ def classify(board, candidate, best, second, book_moves=()):
             }
             return Classification(label, reasons[label])
     return None
+
+
+
+def review_label(kind, candidate, best):
+    """Use midpoint labels only for review. Never promote them to puzzle evidence."""
+    if kind:
+        return kind.label
+    loss = win_chance(best) - win_chance(candidate)
+    return next(name for threshold, name in (
+        (.012, "Best"), (.06, "Excellent"), (.1125, "Good"), (.215, "Inaccuracy"),
+        (.385, "Mistake"), (2, "Blunder")
+    ) if loss < threshold)

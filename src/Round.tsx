@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Chess } from 'chess.js'
-import { motion, useReducedMotion } from 'motion/react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Crosshair, Pencil, Pause, Play, RotateCcw, Search } from 'lucide-react'
+import { Chess, DEFAULT_POSITION } from 'chess.js'
+import { api } from './api'
+import { Badge } from './Badge'
+import { cue, playMove, stopAudio } from './audio'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Crosshair, Pause, Play, RotateCcw, Search } from 'lucide-react'
 import { Board } from './Board'
 import { evaluationLabel, formatEval, formatGuess, makeFrames, timeControl, turnName } from './chess'
 import { CLASSIFICATIONS, MODE, SCORING, type Guess, type Question, type Result } from './contracts'
@@ -92,7 +94,7 @@ function AnswerFields({ question, guess, setGuess }: {
     }
     case 'mate':
       return <div className="choices choices--mate" role="group" aria-label="Moves to checkmate">
-        {Array.from({ length: SCORING.range.mate[1] }, (_, index) => index + 1).map(count =>
+        {Array.from({ length: SCORING.range.mate[1]-2 }, (_, index) => index + 3).map(count =>
           <button type="button" key={count} aria-pressed={guess === count} onClick={() => setGuess(count)}>{count}</button>)}
       </div>
     case 'hunter':
@@ -123,135 +125,213 @@ function AnswerFields({ question, guess, setGuess }: {
     case 'judge':
       return <div className="choices choices--judge" role="group" aria-label="Move classifications">
         {CLASSIFICATIONS.map(label =>
-          <button type="button" key={label} aria-pressed={guess === label} onClick={() => setGuess(label)}>{label}</button>,
+          <button type="button" key={label} aria-pressed={guess === label} aria-label={label} data-rating={label} onClick={() => setGuess(label)}><Badge label={label}/>{label}</button>,
         )}
       </div>
   }
 }
 
-export function Round({ question, result, pending, nextText, onSubmit, onNext, onReload, error }: Props) {
-  const [guess, setGuess] = useState<Guess | null>(question.mode === 'evaluation' ? 0 : question.mode === 'elo' ? 1500 : null)
-  const [view, setView] = useState<'default' | 'solution' | 'alternative'>('default')
-  const [drawing, setDrawing] = useState(false)
-  const [sequence, setSequence] = useState(0)
-  const reduced = useReducedMotion()
-  const resultTitle = useRef<HTMLHeadingElement>(null)
-  const mode = MODE[question.mode]
-  const positionTurn = turnName(question.fen)
-  const showForced = Boolean(result && (question.mode === 'mate' || question.mode === 'opening'))
-  const judgedMove = question.mode === 'judge' ? question.played : null
-  const primary = useMemo(() => question.mode === 'elo' ? question.moves : judgedMove ? [judgedMove] : EMPTY, [question, judgedMove])
-  const moves = view === 'alternative' ? result?.alternative ?? EMPTY
-    : view === 'solution' || showForced ? result?.line ?? EMPTY : primary
-  const missing = question.mode === 'opening' && !result ? question.missing : EMPTY
-  const hunterPreview = useMemo(() => {
-    if (question.mode !== 'hunter' || view !== 'default') return ''
-    if (result) {
-      const move = new Chess(question.fen).move(String(result.guess))
-      return move.from + move.to + (move.promotion ?? '')
-    }
-    return typeof guess === 'string' ? guess : ''
-  }, [question, result, guess, view])
-  const frames = useMemo(() => makeFrames(question.fen, hunterPreview ? [hunterPreview] : moves, missing), [question.fen, hunterPreview, moves, missing])
-  const replay = useReplay(hunterPreview ? 1 : frames.length, judgedMove !== null)
-  const startReplay = replay.replay
-  useEffect(() => {
-    if (showForced || sequence > 0) startReplay()
-  }, [showForced, sequence, startReplay])
 
-  useEffect(() => { if (result) resultTitle.current?.focus({ preventScroll: true }) }, [result])
-  const frame = frames[Math.min(hunterPreview ? 1 : replay.ply, frames.length - 1)]
-  function moveRating() {
-    if (!result || !frame.last.length) return
-    switch (question.mode) {
-      case 'elo': return result.ratings?.[replay.ply - 1]
-      case 'opening': return 'Book'
-      case 'mate': return 'Best'
-      case 'evaluation': return 'Best'
-      case 'judge': return view === 'alternative' ? (replay.ply === 1 ? 'Best' : undefined) : String(result.answer)
-      case 'hunter': return hunterPreview ? result.playedClass ?? (result.correct ? question.target : undefined)
-        : replay.ply === 1 ? question.target : undefined
-    }
+type View = 'default' | 'played' | 'solution' | 'alternative' | 'explore'
+const COOLDOWN = 720
+
+export function Round({question:q, result:r, pending, nextText, onSubmit, onNext, error, onReload}: Props) {
+  const [guess,setGuess] = useState<Guess|null>(q.mode==='evaluation' ? 0 : q.mode==='elo' ? 1500 : null)
+  const [view,setView] = useState<View>('default')
+  const [path,setPath] = useState<string[]>([])
+  const [guide,setGuide] = useState('')
+  const [defence,setDefence]=useState<number|null>(null)
+  const [thinking,setThinking] = useState(false)
+  const [effect,setEffect] = useState('')
+  const lock = useRef(false)
+  const fresh = useRef(!r)
+  const seen = useRef(new Set<string>())
+  const lastMove = useRef({fen:'', ply:0})
+  const mode = MODE[q.mode]
+  const isMate = q.mode==='mate'
+  const explore = isMate && (!r || view==='explore')
+  const hunter = q.mode==='hunter' && view==='default'
+  const preview = hunter ? r?.playedLine?.[0] ?? (typeof guess==='string' ? guess : '') : ''
+  const start = r && q.mode==='opening' ? DEFAULT_POSITION : q.fen
+  const moves = useMemo(()=>{
+    if (explore) return path
+    if (hunter) return preview ? [preview] : EMPTY
+    if (view==='alternative') return r?.alternative ?? EMPTY
+    if (view==='played') return r?.playedLine ?? EMPTY
+    if (r && (view==='solution' || isMate || q.mode==='opening')) return r.line ?? EMPTY
+    if (q.mode==='elo' || q.mode==='opening') return q.moves
+    if (q.mode==='judge') return [q.played]
+    return EMPTY
+  },[q,r,view,explore,path,hunter,preview,isMate])
+  const frames = useMemo(()=>makeFrames(start,moves),[start,moves])
+  const replay = useReplay(frames.length, q.mode==='judge' || q.mode==='opening', !!effect || thinking || hunter || defence!==null)
+  const ply = hunter ? moves.length : Math.min(replay.ply,moves.length)
+  const frame = frames[ply]
+  const positionTurn = turnName(q.fen)
+  const invalid = guess===null || q.mode==='elo' && (!Number.isInteger(guess) || +guess<600 || +guess>3000)
+  const busy = !!effect || thinking || pending || defence!==null
+  const [released,setReleased] = useState(false)
+  const pointer = useRef(false)
+  const black = q.orientation==='Black'
+  const turnCaption = q.mode==='elo' ? q.winner+' won · '+timeControl(q.timeControl)
+    : q.mode==='opening' ? r ? 'Full opening · '+r.eco : 'After the opening'
+    : q.mode==='judge' ? positionTurn+' played '+moveLabel(q.fen,q.played)
+    : turnName(frame.fen)+' to move'
+  function ratingAt(index: number) {
+    if (!r || !index || view==='alternative' || explore) return
+    if (q.mode==='elo') return r.ratings?.[index-1]
+    if (q.mode==='opening' && index<=(r.bookLength ?? 0)) return 'Book'
+    if (index===1 && q.mode==='judge') return String(r.answer)
+    if (index===1 && q.mode==='hunter') return view==='solution' ? q.target : r.playedClass
   }
-  const rating = moveRating()
-  const turnCaption = question.mode === 'opening' ? 'Starting squares'
-    : question.mode === 'elo' ? `${question.winner} won · ${timeControl(question.timeControl)}`
-    : question.mode === 'mate' ? `${positionTurn} to move · ${question.matingSide} can force mate`
-    : question.mode === 'judge' ? `${positionTurn} played ${moveLabel(question.fen, question.played)}`
-    : `${positionTurn} to move`
-  const prompt = question.mode === 'hunter' ? `Find the ${question.target.toLowerCase()} move.` : mode.prompt
-  const invalidElo = question.mode === 'elo' && (Number(guess) < SCORING.range.elo[0] || Number(guess) > SCORING.range.elo[1] || !Number.isInteger(guess))
-  const showResult = (next: 'default' | 'solution' | 'alternative') => {
+  const rating = ratingAt(ply)
+  useEffect(()=>{
+    if (!pending) lock.current=false
+  },[pending,error])
+  useEffect(()=>{
+    if (!r) return
+    const feedback = fresh.current ? setTimeout(()=>cue('score',r.points),180) : undefined
+    setReleased(false)
+    const timer=setTimeout(()=>{setReleased(true)},COOLDOWN)
+    if (q.mode==='opening' || isMate) { lastMove.current={fen:'',ply:0}; replay.replay() }
+    if (q.mode==='judge') replay.step(1)
+    if (q.mode==='elo' && fresh.current) {
+      const first=r.ratings?.findIndex(label=>label==='Brilliant'||label==='Blunder') ?? -1
+      if (first>=0 && !['Brilliant','Blunder'].includes(rating ?? '')) replay.step(first+1)
+    }
+    return ()=>{clearTimeout(timer);clearTimeout(feedback)}
+  },[!!r])
+  useEffect(()=>{
+    if (!r || !fresh.current || !rating || !['Brilliant','Blunder'].includes(rating) || effect) return
+    const key = frame.fen+rating
+    if (seen.current.has(key) || (view!=='default' && view!=='solution')) return
+    seen.current.add(key)
+    setEffect(rating)
+  },[r,rating,frame.fen,view,effect])
+  useEffect(()=>{
+    if (frame.san && ply>lastMove.current.ply && frame.fen!==lastMove.current.fen && !effect) playMove(frame)
+    lastMove.current={fen:frame.fen,ply}
+  },[frame.fen,ply])
+  useEffect(()=>()=>stopAudio(),[])
+  // Keep exploration on the just-played ply. A change of review tab always starts at its own origin.
+  const jump = useRef<number|null>(null)
+  useEffect(()=>{
+    if (jump.current!==null) {
+      replay.step(jump.current)
+      jump.current=null
+    }
+  },[moves,view,thinking])
+  function show(next: View) {
+    if (busy) return
     setView(next)
-    setSequence(previous => previous + 1)
+    setGuide('')
+    if (next==='explore') { setPath([]); replay.step(0) }
+    else if (next==='default' && q.mode==='hunter') replay.step(0)
+    else replay.replay()
   }
-
-  return <motion.div className="round-layout" initial={reduced ? false : { opacity: 0, y: 9 }}
-    animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+  async function move(uci: string) {
+    if (busy) return
+    if (hunter) {setGuess(uci);return}
+    const prefix = path.slice(0,ply).concat(uci)
+    jump.current = prefix.length
+    setPath(prefix)
+    if (!r) return
+    setThinking(true)
+    setGuide('Checking the continuation…')
+    try {
+      const answer = await api.mate(q.id,prefix)
+      setGuide(answer.status)
+      jump.current = prefix.length
+      setPath(answer.line)
+      if (answer.line.length>prefix.length) {
+        jump.current = null
+        setDefence(prefix.length)
+      }
+    } catch(e) {
+      setGuide((e as Error).message)
+    } finally {setThinking(false)}
+  }
+  useEffect(()=>{
+    if (defence===null) return
+    replay.step(defence)
+    const timer=setTimeout(()=>{ replay.step(defence+1); setDefence(null) },420)
+    return ()=>clearTimeout(timer)
+  },[defence])
+  function submit() {
+    if (invalid || busy || lock.current || r || guess===null) return
+    lock.current=true
+    cue('submit')
+    onSubmit(guess)
+  }
+  function player(side: 'White'|'Black') {
+    if (q.mode!=='elo') return null
+    return <span className="seat">{side}{q.targetSide===side && ' · Your target'}
+      <strong>{r ? side==='White' ? r.whiteRating : r.blackRating : '—'}</strong></span>
+  }
+  return <div className="round-layout" data-mode={q.mode}>
     <div className="round-intro">
-      <p className="eyebrow"><span className="side-dot" data-side={question.mode === 'opening' ? 'none' : positionTurn} />{mode.name}</p>
-      <h1>{prompt}</h1>
-      <p className="muted round-help">{mode.help}</p>
+      <h1>{mode.name}</h1>
+      <p className="round-prompt">{q.mode==='hunter' ? 'Find a '+q.target+' move.' : q.mode==='elo' ? 'Rate '+q.targetSide+'.' : mode.prompt}</p>
+      {q.mode!=='judge' && <p className="muted round-help">{mode.help}</p>}
     </div>
     <section className="round-board" aria-label="Position and replay">
-      <div className="board-heading"><span>{turnCaption}</span>{question.mode === 'opening' && !result && <span>{question.missing.length} missing</span>}
+      <div className="board-heading">{player(black?'White':'Black')}<span>{turnCaption}</span>
         {rating && <strong className="rating-caption">{rating}</strong>}
-        <button type="button" className="text-button draw-toggle" aria-label="Draw on board" aria-pressed={drawing}
-          title="Draw arrows or mark squares. Right-drag also works." onClick={() => setDrawing(!drawing)}>
-          <Pencil size={15}/>{drawing ? 'Done' : 'Draw'}
-        </button>
       </div>
       <div className="board-row">
-        {question.mode === 'evaluation' && <EvaluationBar value={result ? Number(result.answer) : Number(guess)}
-          adjust={result || pending ? undefined : setGuess} />}
-        <Board drawing={drawing} rating={rating} frame={frame} fen={question.fen} preview={hunterPreview}
-          onMove={question.mode === 'hunter' && !result && !pending && !hunterPreview ? setGuess : undefined} />
+        {q.mode==='evaluation' && <EvaluationBar value={r ? +r.answer : Number(guess)}
+          adjust={r || pending ? undefined : setGuess}/>}
+        <Board frame={frame} fen={frame.fen} black={black} rating={rating} effect={effect} finish={()=>setEffect('')}
+          onMove={!busy && defence===null && ((hunter && !r && !preview) || (explore && (!r || ply%2===0))) ? move : undefined}/>
       </div>
-      {moves.length > 0 && <ReplayControls replay={replay} san={frame.san} compact={moves.length < 2} />}
+      {player(black?'Black':'White')}
+      {['mate','elo','opening','judge'].includes(q.mode) &&
+        <div className="transport" inert={!!effect || thinking || defence!==null}><ReplayControls replay={replay} san={frame.san}/></div>}
     </section>
-    <section className="round-actions" aria-label={result ? 'Round result' : 'Answer'}>
-      {result ? <motion.div className="answer-reveal" initial={reduced ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26 }}>
-        <div className="reveal-top">
-          <h2 tabIndex={-1} ref={resultTitle}>{result.points === 100 ? 'Perfect round' : result.points >= 75 ? 'Well read' : result.points > 0 ? 'Some points on the board' : 'A tough one'}</h2>
-          <span className="round-score"><Count value={result.points} /><small> pts</small></span>
-        </div>
-        <dl className="reveal-values">
-          <div><dt>Your guess</dt><dd>{formatGuess(question.mode, result.guess)}</dd></div>
-          <div><dt>{captions[question.mode]}</dt><dd>{formatGuess(question.mode, result.answer)}</dd></div>
-        </dl>
-        {question.mode === 'elo' && <dl className="head-to-head">
-          <div><dt>White</dt><dd>{result.whitePlayer} <strong>{result.whiteRating}</strong></dd></div>
-          <div><dt>Black</dt><dd>{result.blackPlayer} <strong>{result.blackRating}</strong></dd></div>
-        </dl>}
-        {(question.mode === 'judge' || question.mode === 'hunter') && result.before && result.after &&
-          <p className="eval-change">{question.mode === 'hunter' && !result.correct ? 'Solution eval' : 'Position'} {formatEval(result.before)} <ArrowRight size={15} aria-hidden="true" /> {formatEval(result.after)}
-            {question.mode === 'hunter' && result.playedClass && <span> · {result.guess} ({result.playedClass})</span>}</p>}
-        <p className="explanation">{result.outcome || result.explanation}</p>
-        {result.aliases && result.aliases.length > 0 && <p className="muted aliases">Also called {result.aliases.join(' or ')}.</p>}
+    <section className="round-actions" aria-label={r ? 'Round result' : 'Answer'}>
+      <div className="answer-slot">
+        <form id="guess-form" onSubmit={e=>{e.preventDefault(); submit()}} inert={!!r} aria-hidden={!!r}>
+          <fieldset disabled={pending || !!r}>
+            <legend className="sr-only">Your answer</legend>
+            <AnswerFields question={q} guess={guess} setGuess={g=>{setGuess(g); if (typeof g==='string' || isMate) cue('select')}}/>
+          </fieldset>
+        </form>
+        {r && <div className="answer-reveal" aria-live="polite">
+          <div className="reveal-top"><h2>{r.points===100 ? 'Perfect round' : r.points>=75 ? 'Well read' : r.points>0 ? 'Partial credit' : 'Missed it'}</h2>
+            <span className="round-score"><Count value={r.points}/><small> pts</small></span></div>
+          <dl className="reveal-values">
+            <div><dt>Your guess</dt><dd>{r.playedClass && <Badge label={r.playedClass}/>} {formatGuess(q.mode,r.guess)}</dd></div>
+            <div><dt>{captions[q.mode]}</dt><dd>{q.mode==='judge' && <Badge label={String(r.answer)}/>} {formatGuess(q.mode,r.answer)}</dd></div>
+          </dl>
+          {typeof r.answer==='number' && <p className="difference">Off by {Number(Math.abs(+r.guess-r.answer).toFixed(2))} {q.mode==='evaluation'?'pawns':isMate?'moves':'points'}</p>}
+        </div>}
+      </div>
+      <button type="button" className="button button--primary submit-button"
+        onPointerDown={()=>{pointer.current=!r || released}} onPointerCancel={()=>{pointer.current=false}}
+        disabled={busy || (r ? !released : invalid)}
+        onClick={e=>{
+          if (busy || lock.current || (e.detail>0 && !pointer.current) || e.detail>1) return
+          pointer.current=false
+          if (!r) submit()
+          else if (released) {lock.current=true; onNext()}
+        }}>{pending ? 'One moment…' : r ? nextText : 'Submit Guess'}<ArrowRight size={18}/></button>
+      {error && <div className="error" role="alert">{error} <button className="text-button" onClick={onReload}>Reload round</button></div>}
+      {r && <section className="analysis" inert={busy || defence!==null}>
+        <p className="explanation">{r.explanation}</p>
+        {q.mode==='hunter' && r.before && r.after && <p>{r.playedClass} · {formatEval(r.before)} → {formatEval(r.after)}</p>}
         <div className="solution-links">
-          {question.mode === 'hunter' && view !== 'default' && <button type="button" className="text-button" onClick={() => setView('default')}><RotateCcw size={14} /> Your move</button>}
-          {question.mode === 'judge' && <button type="button" className="text-button" onClick={() => showResult('default')}><RotateCcw size={14} /> Replay move</button>}
-          {result.alternative && result.alternative.length > 0 && <button type="button" className="text-button" onClick={() => showResult('alternative')}><Play size={14} /> Best alternative</button>}
-          {question.mode !== 'judge' && result.line && result.line.length > 0 && <button type="button" className="text-button" onClick={() => showResult('solution')}><Play size={14} /> {question.mode === 'evaluation' ? 'Show best move' : 'Replay solution'}</button>}
-          {result.source?.url && <a className="text-button" href={result.source.url} target="_blank" rel="noreferrer">{result.source.name}</a>}
+          {r.playedLine && view!=='default' && <button className="text-button" onClick={()=>show('default')}>Your move</button>}
+          {!!r.playedLine && <button className="text-button" onClick={()=>show('played')}>Your continuation</button>}
+          {!!r.line?.length && <button className="text-button" onClick={()=>show('solution')}><Play size={14}/> {q.mode==='judge' ? 'Consequences' : 'Replay solution'}</button>}
+          {!!r.alternative?.length && <button className="text-button" onClick={()=>show('alternative')}>Best alternative</button>}
+          {isMate && <button className="text-button" onClick={()=>show('explore')}>Try another line</button>}
         </div>
-      </motion.div> : <form id="guess-form" onSubmit={event => {
-        event.preventDefault()
-        if (!pending && guess !== null && !invalidElo) onSubmit(guess)
-      }}>
-        <fieldset disabled={pending}>
-          <legend className="sr-only">Your answer</legend>
-          <AnswerFields question={question} guess={guess} setGuess={setGuess} />
-          {judgedMove && <button className="text-button judge-replay" type="button" onClick={replay.replay}><RotateCcw size={15} /> Replay move</button>}
-        </fieldset>
-      </form>}
-      {error && <div className="error" role="alert">{error} <button className="text-button" type="button" onClick={onReload}>Reload round</button></div>}
-      {result
-        ? <button type="button" className="button button--primary submit-button" onClick={onNext} disabled={pending}>{pending ? 'Loading…' : nextText}<ArrowRight size={18} /></button>
-        : <button type="submit" form="guess-form" className="button button--primary submit-button" disabled={pending || guess === null || invalidElo}>
-          {pending ? 'Checking…' : question.mode === 'hunter' ? 'Submit move' : 'Submit guess'}<ArrowRight size={18} />
-        </button>}
+        {isMate && explore && <p>{guide || 'Play a move. Stockfish will defend.'}</p>}
+        {['evaluation','hunter'].includes(q.mode) && !hunter && moves.length>0 && <ReplayControls replay={replay} san={frame.san}/>}
+        {!hunter && <div className="notation">{frames.slice(1).map((f,i)=>
+          <button key={i} type="button" onClick={()=>replay.step(i+1)} aria-current={ply===i+1}>
+            {f.san}{ratingAt(i+1) && <Badge label={ratingAt(i+1)!}/>}</button>)}</div>}
+      </section>}
     </section>
-  </motion.div>
+  </div>
 }
